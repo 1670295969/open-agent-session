@@ -303,6 +303,7 @@ opensession/
 │   ├── make-icon.py            从零生成 ico / icns / png（PIL，4× 超采样抗锯齿）
 │   ├── tunnel-client.sh        客户端侧 SSH 隧道脚本（另一台设备访问本机用，见下节）
 │   ├── import-magpie.js        从 magpie 导入供应商与模型（幂等，可反复跑）
+│   ├── codex-untie-provider.py 解绑 codex 会话钉死的 provider，改跟随配置默认
 │   └── rebuild-remote-repo.sh  删库重建后重推干净历史（发布前体检 + 远端复查）
 ├── bin/
 │   ├── opensession-service     服务 wrapper：探测 node、补 PATH 与运行时环境、exec server
@@ -1166,8 +1167,13 @@ magpie 的做法是 `model.provider` 换名字、`model.default` 换模型名，
 不能拿「最新备份」当关闭用：开关只要来回拨过一次，最新那份备份里装的就已经是网关配置，
 拿它还原等于没关 —— 这是实测踩到的。
 
-`listBackups()` 还要排除 `-original` / `-undo` 两类自己写的文件，
+`listBackups()` 还要排除 `-original` / `-undo` / `-restore` 三类自己写的文件，
 它们同样以 `tag-` 开头，不排除会被 `sort().reverse()` 当成「最新备份」。
+
+**🔴 其中 `-restore` 后果最重**：`codex-restore-*` 按字符串倒序永远排在 `codex-2026-*`
+之前（`"r" > "2"`），漏排除就等于**每次点「还原」都拿上一轮 restore 的当前快照覆盖配置**，
+还原永远停留在原地。实测 3 个 `codex-restore-*` 全部排在真备份前面，正则已改为
+`-(original|undo|restore)-?`。
 
 **模型是按工具分开的，不存在「全局一个模型」**。`gateway.json` 里存
 `agentModels: { claude, codex, pi }`，`applyTo(agent, model)` 写完配置后顺手记下
@@ -1192,6 +1198,46 @@ magpie 的做法是 `model.provider` 换名字、`model.default` 换模型名，
 还原时拿 settings 的内容去覆盖 `models.json` → **providers 键整个消失**。
 所以是 `tag + "-"` 精确前缀 + 扩展名正则，并加**形状校验**（`looksLikePiModels()` 等），
 对不上就跳过并报告 `skipped`，绝不硬写。
+
+### 🔴🔴 codex 会话会钉住 provider，关网关后老会话全打不开
+
+关掉网关并还原配置后，resume 老会话报
+`unexpected status 404 Not Found: not found, url: http://127.0.0.1:8347/v1/responses`。
+这**不是**网关本身的问题 —— 会话把自己的 provider 写进了历史，还原配置并没有解开它。
+
+| 报错 | 含义 |
+|---|---|
+| `Cannot change this thread's model provider from X to Y` | 会话钉的是 X，配置默认是 Y |
+| `This chat uses model provider "X", which is no longer configured` | 会话钉的 X 在 config.toml 里已被删掉 |
+
+**权威来源是 sqlite，不是 rollout**（codex-cli 0.172.0 实测）：
+`~/.codex/state_5.sqlite` → `threads.model_provider` 才是 resume 校验读取的字段。
+只改 rollout 不改 sqlite → 仍报 `Cannot change`。该列是 `TEXT NOT NULL`，
+所以只能用空字符串 `''` 表示解绑，不能置 NULL。
+
+**正确做法是「解绑」而不是「改指某个 provider」**：改成 `rsu` 只是把「此刻的默认」写死，
+下次换默认或再关网关同样报错。置空后 codex 回落到 `config.toml` 的当前默认。
+决定性验证：解绑后把默认改成 `muze`（异于原值）→ 会话正常跑通，无报错。
+
+工具：`tools/codex-untie-provider.py`
+
+```
+--list                       # 看 provider 分布（标注「跟随默认」/「僵尸」）
+--ids <a,b,c>                # 精确指定会话，不误伤同名 provider
+--only <names>               # 按 provider 名批量
+--all-zombie                 # 配置里已不存在的 provider
+--fix-rollouts               # 只补 rollout，不碰 sqlite
+--dry                        # 先看命中范围
+```
+
+自带备份到 `~/.cache/codex-untie-<时间戳>/`。两个已踩的坑（工具已加护栏，别回退）：
+
+- **rollout 绝对路径会越界**：sqlite 的 `rollout_path` 是绝对路径，指向创建时的真实目录。
+  把 `CODEX_HOME` 指向副本做测试时若直接采信，会写到真实 `~/.codex/sessions`
+  （实际误改 87 个真实文件，靠工具备份恢复）。现在要求路径必须在 `realpath(CODEX_HOME)`
+  之下，否则改按 id 在副本内找。
+- **`.jsonl.zst` 是 zstd 归档**，按文本改会 `UnicodeDecodeError` 并中断整批。
+  现在跳过并回报；这批老会话 sqlite 侧解绑后实测仍能正常 resume。
 
 ### 供应商页的排版取舍
 
