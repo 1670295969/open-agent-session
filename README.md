@@ -1210,10 +1210,13 @@ magpie 的做法是 `model.provider` 换名字、`model.default` 换模型名，
 | `Cannot change this thread's model provider from X to Y` | 会话钉的是 X，配置默认是 Y |
 | `This chat uses model provider "X", which is no longer configured` | 会话钉的 X 在 config.toml 里已被删掉 |
 
-**权威来源是 sqlite，不是 rollout**（codex-cli 0.172.0 实测）：
-`~/.codex/state_5.sqlite` → `threads.model_provider` 才是 resume 校验读取的字段。
+**sqlite 是主，rollout 是回退**（codex-cli 0.172.0 实测）：
+`~/.codex/state_5.sqlite` → `threads.model_provider` 是 resume 校验的主要字段，
 只改 rollout 不改 sqlite → 仍报 `Cannot change`。该列是 `TEXT NOT NULL`，
 所以只能用空字符串 `''` 表示解绑，不能置 NULL。
+
+但反过来也不行：**sqlite 置空后 codex 会回退去读 rollout 的 session_meta**，
+那里不定还钉着旧值。所以两边都要改，`--stuck` 就是兜这个的（见下）。
 
 **正确做法是「解绑」而不是「改指某个 provider」**：改成 `rsu` 只是把「此刻的默认」写死，
 下次换默认或再关网关同样报错。置空后 codex 回落到 `config.toml` 的当前默认。
@@ -1227,17 +1230,31 @@ magpie 的做法是 `model.provider` 换名字、`model.default` 换模型名，
 --only <names>               # 按 provider 名批量
 --all-zombie                 # 配置里已不存在的 provider
 --fix-rollouts               # 只补 rollout，不碰 sqlite
+--stuck                      # 扫并修「sqlite 已空、rollout 仍钉着失效 provider」
 --dry                        # 先看命中范围
 ```
 
-自带备份到 `~/.cache/codex-untie-<时间戳>/`。两个已踩的坑（工具已加护栏，别回退）：
+### 🔴🔴 只解绑 sqlite 不够：rollout 也要改
+
+`threads.model_provider` 置空后，codex **会回退去读 rollout 里 `session_meta.model_provider`**。
+那里若还钉着已删除的 provider，照样报
+`This chat uses model provider "X", which is no longer configured`（实测）。
+
+所以 sqlite 和 rollout 必须**两边都改**。`--stuck` 就是用来兜这个漏的：
+它扫全库，找出「sqlite 已空、但 rollout 仍钉失效 provider」的会话并修复。
+本次实测漏了 **54 个 `.jsonl.zst` 归档会话**，全部卡在 `codexzh`。
+
+自带备份到 `~/.cache/codex-untie-<时间戳>/`。三个已踩的坑（工具已加护栏，别回退）：
 
 - **rollout 绝对路径会越界**：sqlite 的 `rollout_path` 是绝对路径，指向创建时的真实目录。
   把 `CODEX_HOME` 指向副本做测试时若直接采信，会写到真实 `~/.codex/sessions`
   （实际误改 87 个真实文件，靠工具备份恢复）。现在要求路径必须在 `realpath(CODEX_HOME)`
   之下，否则改按 id 在副本内找。
-- **`.jsonl.zst` 是 zstd 归档**，按文本改会 `UnicodeDecodeError` 并中断整批。
-  现在跳过并回报；这批老会话 sqlite 侧解绑后实测仍能正常 resume。
+- **`.jsonl.zst` 必须真正改写，不能跳过**：早先版本按文本改会 `UnicodeDecodeError`，
+  于是直接跳过 —— 结果正是上面那 54 个卡死的会话。现在走
+  `zstd -dc` 解压 → 改字段 → `zstd -19` 重压 → **解回来比对行数自检** → 原子替换。
+  本机这些归档都是单帧（实测 magic 只出现 1 次），系统 `zstd` 即可，不需要 `lib/zstd.js`。
+- **`turn_context` 里也会记 provider**，老版本会话有；现在一并清掉。
 
 ### 供应商页的排版取舍
 

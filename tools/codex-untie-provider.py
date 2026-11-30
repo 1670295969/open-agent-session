@@ -37,7 +37,7 @@ CONFIG = os.path.join(CODEX_HOME, "config.toml")
 
 
 class SkippedZst(Exception):
-    """zstd 归档会话，不按文本处理。"""
+    """（已废弃）zstd 归档现在会被真正解压改写，不再跳过。保留仅为兼容旧调用。"""
 
 
 def configured_providers(config_path=CONFIG):
@@ -103,45 +103,147 @@ def rollout_of(row):
     return None
 
 
-def untie_rollout(path, dry=False):
-    """删掉 rollout 里钉 provider 的三个字段；返回改动条数。
-
-    🔴 `.jsonl.zst` 是 zstd 压缩的归档会话，不能按文本改（会 UnicodeDecodeError）。
-    这类文件直接跳过并回报 —— 它们通常是很老、已归档的会话。
-    """
-    if path.endswith(".zst"):
-        raise SkippedZst(path)
+def _untie_lines(lines):
+    """在已解码的行序列上删 provider 字段，返回 (新行列表, 改动条数)。"""
     changes = 0
     out = []
+    for line in lines:
+        s = line.rstrip("\n")
+        if not s.strip():
+            out.append(s); continue
+        try:
+            d = json.loads(s)
+        except Exception:
+            out.append(s); continue
+        t = d.get("type")
+        p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+        hit = False
+        if t == "session_meta" and "model_provider" in p:
+            p.pop("model_provider"); hit = True
+        elif t == "event_msg" and p.get("type") == "thread_settings_applied":
+            ts = p.get("thread_settings")
+            if isinstance(ts, dict) and "model_provider_id" in ts:
+                ts.pop("model_provider_id"); hit = True
+        # 老版本还在 turn_context 里记过 provider
+        if t == "turn_context":
+            for k in ("model_provider", "model_provider_id"):
+                if k in p:
+                    p.pop(k); hit = True
+        if hit:
+            changes += 1
+            out.append(json.dumps(d, ensure_ascii=False, separators=(",", ":")))
+        else:
+            out.append(s)
+    return out, changes
+
+
+def untie_rollout(path, dry=False):
+    """删掉 rollout 里钉 provider 的字段；返回改动条数。
+
+    🔴 `.jsonl.zst` 是 zstd 压缩的归档会话，**必须处理，不能跳过**。
+    只解绑 sqlite 是不够的：sqlite 置空后 codex 会回退去读 rollout 里的
+    session_meta.model_provider，那里还钉着旧 provider，于是报
+    `This chat uses model provider "X", which is no longer configured`（实测）。
+    所以 zst 要解压 → 改 → 重新压缩，整条链路原子替换。
+    """
+    if path.endswith(".zst"):
+        return _untie_zst(path, dry)
+
+    lines = []
     with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            s = line.rstrip("\n")
-            if not s.strip():
-                out.append(s); continue
-            try:
-                d = json.loads(s)
-            except Exception:
-                out.append(s); continue
-            t = d.get("type")
-            p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
-            hit = False
-            if t == "session_meta" and "model_provider" in p:
-                p.pop("model_provider"); hit = True
-            elif t == "event_msg" and p.get("type") == "thread_settings_applied":
-                ts = p.get("thread_settings")
-                if isinstance(ts, dict) and "model_provider_id" in ts:
-                    ts.pop("model_provider_id"); hit = True
-            if hit:
-                changes += 1
-                out.append(json.dumps(d, ensure_ascii=False, separators=(",", ":")))
-            else:
-                out.append(s)
+        lines = f.read().splitlines()
+    out, changes = _untie_lines(lines)
     if changes and not dry:
         tmp = path + ".untie"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("\n".join(out) + "\n")
         os.replace(tmp, path)
     return changes
+
+
+def _untie_zst(path, dry=False):
+    """解压 → 改 → 重压。用系统 zstd（本机 v1.4.8，这些归档都是单帧）。"""
+    if not shutil.which("zstd"):
+        raise RuntimeError("找不到 zstd 命令，无法处理 .jsonl.zst")
+    import subprocess
+    try:
+        raw = subprocess.run(["zstd", "-dc", path], capture_output=True, check=True).stdout
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f"zstd 解压失败: {e.stderr.decode('utf-8', 'replace')[:120]}")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise RuntimeError("解压后不是 UTF-8 文本，拒绝处理")
+    lines = text.splitlines()
+    out, changes = _untie_lines(lines)
+    if not changes or dry:
+        return changes
+    body = ("\n".join(out) + "\n").encode("utf-8")
+    tmp = path + ".untie"
+    try:
+        with open(tmp, "wb") as f:
+            # -19 与原归档同档；-T0 多线程对小文件无意义，保持单线程确定输出
+            subprocess.run(["zstd", "-19", "-q", "-o", tmp, "-f"], input=body, check=True)
+        # 压缩完自检：能否解回同样的行数
+        back = subprocess.run(["zstd", "-dc", tmp], capture_output=True, check=True).stdout
+        if back.decode("utf-8").splitlines() != out:
+            raise RuntimeError("重压后自检不一致，放弃写入")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return changes
+
+
+def _read_rollout_text(path, limit=None):
+    """读出 rollout 的文本内容（zst 自动解压）。"""
+    if path.endswith(".zst"):
+        import subprocess
+        raw = subprocess.run(["zstd", "-dc", path], capture_output=True, check=True,
+                             timeout=60).stdout
+        return raw.decode("utf-8", "replace")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read(limit) if limit else f.read()
+
+
+def _providers_in_rollout(path):
+    """看 rollout 里还钉着哪些 provider。只看前几行（session_meta 在首行）。"""
+    try:
+        txt = _read_rollout_text(path, limit=20000)
+    except Exception:
+        return []
+    found = []
+    for line in txt.splitlines()[:5]:
+        if not line.strip():
+            continue
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+        v = p.get("model_provider") or (p.get("thread_settings") or {}).get("model_provider_id")
+        if v and v not in found:
+            found.append(v)
+    return found
+
+
+def _backup(rows, paths=None):
+    """备份 sqlite + config + 指定 rollout（或不传则按 rows 推断）。返回目录。"""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    bk = os.path.join(os.path.expanduser("~/.cache"), f"codex-untie-{stamp}")
+    os.makedirs(os.path.join(bk, "rollouts"), exist_ok=True)
+    src = sqlite3.connect(DB)
+    dst = sqlite3.connect(os.path.join(bk, "state_5.sqlite"))
+    with dst:
+        src.backup(dst)              # backup() 是连接方法，不是 SQL 语句
+    dst.close(); src.close()
+    if os.path.exists(CONFIG):
+        shutil.copy2(CONFIG, os.path.join(bk, "config.toml"))
+    for rp in (paths if paths is not None else [rollout_of(r) for r in rows]):
+        if rp and os.path.exists(rp):
+            shutil.copy2(rp, os.path.join(bk, "rollouts", os.path.basename(rp)))
+    print(f"\n备份: {bk}")
+    return bk
 
 
 def main():
@@ -152,6 +254,9 @@ def main():
     ap.add_argument("--all-zombie", action="store_true", help="选中所有配置里已不存在的 provider")
     ap.add_argument("--fix-rollouts", action="store_true",
                     help="只补 rollout 字段（sqlite 已解绑但 rollout 还没跟上的情况）")
+    ap.add_argument("--stuck", action="store_true",
+                    help="扫描并修复「sqlite 已解绑、但 rollout 仍钉着已失效 provider」的会话"
+                         "（典型是被跳过没处理的 .jsonl.zst 归档）")
     ap.add_argument("--dry", action="store_true", help="只演练不写盘")
     ap.add_argument("--no-backup", action="store_true", help="跳过备份（不推荐）")
     a = ap.parse_args()
@@ -177,7 +282,10 @@ def main():
         targets = sorted(p for p in allp if p and p not in cfg)
         print(f"僵尸 provider（配置里没有）: {targets}")
 
-    if not targets and not ids:
+    # --stuck 是全局扫描：不需要 targets，直接拿全库
+    if a.stuck:
+        rows = query_threads(None)
+    elif not targets and not ids:
         if a.list:
             con = sqlite3.connect(DB)
             print("\nprovider 分布:")
@@ -192,16 +300,17 @@ def main():
                 print(f"  {prov or '(空)':<20} {n:>4}{mark}")
             con.close()
             return
-        print("\n没指定目标。用 --list 查看，或 --only <名字> / --all-zombie")
+        print("\n没指定目标。用 --list 查看，或 --only <名字> / --all-zombie / --stuck")
         return
 
-    if not ids:
+    if not ids and not a.stuck:
         rows = query_threads(targets)
-    print(f"\n命中 {len(rows)} 个会话:")
-    for r in rows[:10]:
-        print(f"  {r['id'][:8]}  {r['model_provider']:<14} {(r['model'] or '(无)')[:28]}")
-    if len(rows) > 10:
-        print(f"  ... 另 {len(rows)-10} 个")
+    if not a.stuck:
+        print(f"\n命中 {len(rows)} 个会话:")
+        for r in rows[:10]:
+            print(f"  {r['id'][:8]}  {r['model_provider']:<14} {(r['model'] or '(无)')[:28]}")
+        if len(rows) > 10:
+            print(f"  ... 另 {len(rows)-10} 个")
 
     # 只补 rollout：sqlite 已解绑，但 rollout 里还留着 provider 字段
     if a.fix_rollouts:
@@ -215,8 +324,6 @@ def main():
                 skipped.append((r["id"], "找不到 rollout")); continue
             try:
                 n += untie_rollout(rp)
-            except SkippedZst:
-                skipped.append((r["id"], "zstd 归档，跳过"))
             except Exception as e:
                 skipped.append((r["id"], f"{type(e).__name__}: {e}"))
         print(f"\nrollout: {n} 条记录去掉 provider 字段")
@@ -226,27 +333,52 @@ def main():
                 print(f"  ! {sid[:8]}  {why}")
         return
 
+    # 扫「sqlite 已空、但 rollout 里还钉着已不存在 provider」的会话。
+    # 这类会话 resume 会直接报 modelProviderNotConfigured，必须修。
+    if a.stuck:
+        stuck = []
+        for r in rows:
+            if r["model_provider"]:
+                continue                      # sqlite 侧还钉着，不归这里管
+            rp = rollout_of(r)
+            if not rp:
+                continue
+            found = _providers_in_rollout(rp)
+            bad = [x for x in found if x and x not in cfg]
+            if bad:
+                stuck.append((r, rp, bad))
+        print(f"\n🔴 sqlite 已解绑但 rollout 仍卡住的: {len(stuck)} 个")
+        for r, rp, bad in stuck[:12]:
+            print(f"  {r['id'][:8]}  {bad}  {'zst' if rp.endswith('.zst') else 'jsonl'}")
+        if len(stuck) > 12:
+            print(f"  ... 另 {len(stuck)-12} 个")
+        if not stuck:
+            print("  无需处理 ✅")
+            return
+        if a.dry:
+            print("\n[dry] 未写入。")
+            return
+        _backup([r for r, _rp, _b in stuck], 
+                [rp for _r, rp, _b in stuck])
+        n, skipped = 0, []
+        for r, rp, _bad in stuck:
+            try:
+                n += untie_rollout(rp)
+            except Exception as e:
+                skipped.append((r["id"], f"{type(e).__name__}: {e}"))
+        print(f"\nrollout: {n} 条记录去掉 provider 字段")
+        if skipped:
+            print(f"失败 {len(skipped)} 个:")
+            for sid, why in skipped:
+                print(f"  ! {sid[:8]}  {why}")
+        return
+
     if a.dry:
         print("\n[dry] 未写入。")
         return
 
     if not a.no_backup:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        bk = os.path.join(os.path.expanduser("~/.cache"), f"codex-untie-{stamp}")
-        os.makedirs(os.path.join(bk, "rollouts"), exist_ok=True)
-        src = sqlite3.connect(DB)
-        dst = sqlite3.connect(os.path.join(bk, "state_5.sqlite"))
-        with dst:
-            src.backup(dst)          # 注意：backup() 是连接方法，不是 SQL 语句
-        dst.close()
-        src.close()
-        if os.path.exists(CONFIG):
-            shutil.copy2(CONFIG, os.path.join(bk, "config.toml"))
-        for r in rows:
-            rp = rollout_of(r)
-            if rp:
-                shutil.copy2(rp, os.path.join(bk, "rollouts", os.path.basename(rp)))
-        print(f"\n备份: {bk}")
+        _backup(rows)
 
     # 1) sqlite 置空
     con = sqlite3.connect(DB)
@@ -268,8 +400,6 @@ def main():
         try:
             c = untie_rollout(rp)
             n_roll += c
-        except SkippedZst:
-            skipped.append((r["id"], "zstd 归档，未改（sqlite 已解绑，通常仍可用）"))
         except Exception as e:
             skipped.append((r["id"], f"{type(e).__name__}: {e}"))
     print(f"rollout: {n_roll} 条记录去掉 provider 字段")
