@@ -43,7 +43,7 @@ function itemEl(s, withBadge) {
   div.innerHTML =
     check +
     '<div class="body">' +
-      '<div class="title">' + esc(s.title) + '</div>' +
+      '<div class="title" title="' + escAttr(s.title) + '">' + esc(s.title) + '</div>' +
       '<div class="meta">' + badge + emptyTag +
         '<span>' + fmtTime(s.mtime) + '</span>' +
         '<span>' + fmtSize(s.size) + '</span>' +
