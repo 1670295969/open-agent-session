@@ -167,6 +167,8 @@ function highlightMsg(i, field) {
   }
   const el = chat.querySelector('.msg[data-i="' + i + '"]');
   if (!el) { toast("消息已变化（会话被追加过），请点 ↻ 刷新后重试"); return; }
+  // 若开了回合折叠，命中的消息可能藏在「过程」带里，先展开再滚（无带时 no-op）
+  if (typeof expandBandFor === "function") expandBandFor(el);
   // 其余折叠块（思考 / 命令）命中时展开那一条，否则只看到一行摘要
   if (field === "think") {
     const box = el.querySelector("details.think");

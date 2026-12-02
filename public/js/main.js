@@ -8,6 +8,7 @@
 const SIDE_KEY = "opensession.sideCollapsed";
 // 工具调用的显示偏好：默认隐藏（1），用户点开过「⚙ 命令」就记住显示（0）
 const TOOL_KEY = "opensession.toolOff";
+const FOLD_KEY = "opensession.foldTurns";
 
 function applySideCollapsed(on, save) {
   state.sideCollapsed = !!on;
@@ -190,6 +191,8 @@ function initToolPref() {
     const v = localStorage.getItem(TOOL_KEY);
     // 默认隐藏（toolOff=true）。只有明确存过 "0" 才显示。
     if (v === "0") state.toolOff = false;
+    const f = localStorage.getItem(FOLD_KEY);
+    if (f === "1") state.foldTurns = true;
   } catch {}
 }
 

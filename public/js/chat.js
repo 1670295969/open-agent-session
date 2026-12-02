@@ -71,11 +71,19 @@ function msgEmpty(m) {
 /* 工具调用：默认整块不显示，顶栏「⚙ 命令」打开才铺出来。
    🔴 为什么默认隐藏：一次回答背后常挂着十几个 exec_command / write_stdin，
    实测全库 7319 条带工具调用的消息里 3915 条除了调用什么都没有，
-   铺在正文里等于把答案淹了。打开后每条只显示一行摘要 chip，点开才看完整命令。 */
+   铺在正文里等于把答案淹了。打开后每条只显示一行摘要 chip，点开才看完整命令。
+   摘要行借鉴 Antumi 的「动作: 对象」形式：chip 后跟命令首行（截断），
+   不开详情也能扫出来这步到底跑了什么。 */
+function toolOneLine(body) {
+  const s = String(body || "").replace(/\s+/g, " ").trim();
+  return s.length > 72 ? s.slice(0, 72) + "…" : s;
+}
 function toolHtml(m) {
   if (state.toolOff) return "";
   if (!m.tool) return "";
-  const chip = '<span class="toolchip">⚙ ' + esc(m.tool) + "</span>";
+  const peek = Array.isArray(m.toolFull) && m.toolFull.length
+    ? '<span class="toolpeek">' + esc(toolOneLine(m.toolFull[0].body)) + "</span>" : "";
+  const chip = '<span class="toolchip">⚙ ' + esc(m.tool) + "</span>" + peek;
   if (!Array.isArray(m.toolFull) || !m.toolFull.length) return chip;
 
   // 每个完整命令一块：名字 + 复制按钮 + 保留缩进的原文。
@@ -163,6 +171,84 @@ function spanHtml(visible, all) {
     visible.length + " 条" + span + "</span>";
 }
 
+/* 借鉴 Antumi 聊天流规范：「回合完成后，路上的工作收成一行，留下答案」。
+   一整个助手回合里，最终回答之前的中间步骤（过程话语、思考、工具调用）
+   折进一行「N 步 · M 次工具调用 · 用时」，点开可看全过程。
+   🔴 折叠用 <details> 包裹而不是移除节点：.msg 和 data-i 都还在 DOM 里，
+   全文搜索 / 提问导航跳进折叠段时由 jumpToMsg / outline 先 open 再滚。 */
+function turnBand(items) {
+  const stepN = items.length;
+  const toolN = items.reduce((n, it) => n + (it.m.tool ? 1 : 0), 0);
+  let dur = "";
+  const ts = items.map((x) => x.m.time).filter(Boolean);
+  if (ts.length >= 2) {
+    const a = new Date(String(ts[0]).replace(" ", "T"));
+    const b = new Date(String(ts[ts.length - 1]).replace(" ", "T"));
+    const d = (b - a) / 1000;
+    if (isFinite(d) && d > 0) dur = " · " + fmtDur(d);
+  }
+  const inner = items.map((it) => msgHtml(it.m, it.cont, false, it.i)).join("");
+  return '<details class="band"><summary>⚙ 过程 ' + stepN + " 步" +
+    (toolN ? " · " + toolN + " 次工具调用" : "") + esc(dur) +
+    '<span class="bandhint">点开看全过程</span></summary>' +
+    '<div class="bandin">' + inner + "</div></details>";
+}
+
+function fmtDur(s) {
+  return s < 60 ? Math.round(s) + " 秒"
+    : s < 3600 ? Math.round(s / 60) + " 分"
+    : s < 86400 ? (s / 3600).toFixed(1) + " 小时"
+    : (s / 86400).toFixed(1) + " 天";
+}
+
+/* 跳转定位到某条消息前调用：如果它藏在折叠的「过程」带里，先把带展开，
+   否则滚动/高亮会作用在一个 display 收起的节点上，跳了等于没跳。 */
+function expandBandFor(el) {
+  if (!el) return;
+  const band = el.closest("details.band");
+  if (band) band.open = true;
+}
+
+/* foldTurns 开启时的整页组装：按「用户提问 → 助手回合」切段，
+   回合里最后一条有正文的助手消息 = 答案，留在带外；之前的都是过程，折进 turnBand。
+   答案之后的收尾动作（通常是工具调用）平铺在答案下面，不再折——
+   时间在答案之后，塞进「过程」是睁眼说瞎话。 */
+function renderTurns(visible) {
+  let out = "", band = [];
+  const flush = () => { if (band.length) out += turnBand(band); band = []; };
+  let k = 0;
+  while (k < visible.length) {
+    const it = visible[k];
+    if (it.m.role !== "assistant" || it.m.sidechain) {
+      flush();
+      const next = visible[k + 1];
+      const end = !next || next.m.role !== "assistant" || !!next.m.sidechain;
+      out += msgHtml(it.m, false, end, it.i);
+      k++; continue;
+    }
+    // 收集连续助手回合 k..j
+    let j = k;
+    while (j + 1 < visible.length && visible[j + 1].m.role === "assistant" &&
+           !visible[j + 1].m.sidechain) j++;
+    // 最后一条「有正文」的 = 答案
+    let last = -1;
+    for (let x = k; x <= j; x++) if (visible[x].m.text) last = x;
+    if (last === -1) {
+      // 整回合无正文（只有工具/思考，开着「⚙ 命令」才会出现）：
+      // 平铺并保持 cont 分组，折起来反而把用户点名要看的东西藏了
+      for (let x = k; x <= j; x++) out += msgHtml(visible[x].m, x !== k, x === j, visible[x].i);
+      k = j + 1; continue;
+    }
+    for (let x = k; x < last; x++) band.push({ m: visible[x].m, i: visible[x].i, cont: x !== k });
+    flush();
+    out += msgHtml(visible[last].m, false, last === j, visible[last].i);
+    for (let x = last + 1; x <= j; x++) out += msgHtml(visible[x].m, true, x === j, visible[x].i);
+    k = j + 1;
+  }
+  flush();
+  return out;
+}
+
 function renderChat() {
   const s = state.active;
   const msgs = state.msgs || [];
@@ -187,13 +273,18 @@ function renderChat() {
   // 正文之间会冒出莫名其妙的空白。data-i 仍用原始序号，搜索定位不能错位。
   const visible = [];
   for (let i = 0; i < msgs.length; i++) if (!msgEmpty(msgs[i])) visible.push({ m: msgs[i], i });
-  const html = visible.map((it, k) => {
-    const prev = visible[k - 1], next = visible[k + 1];
-    const cont = !!prev && it.m.role === "assistant" && prev.m.role === "assistant";
-    // 组尾：下一条不是助手了，这条才拿回正常的大间距，把轮次分开
-    const end = !next || next.m.role !== "assistant" || !!next.m.sidechain;
-    return msgHtml(it.m, cont, end, it.i);
-  }).join("");
+  let html;
+  if (state.foldTurns) {
+    html = renderTurns(visible);
+  } else {
+    html = visible.map((it, k) => {
+      const prev = visible[k - 1], next = visible[k + 1];
+      const cont = !!prev && it.m.role === "assistant" && prev.m.role === "assistant";
+      // 组尾：下一条不是助手了，这条才拿回正常的大间距，把轮次分开
+      const end = !next || next.m.role !== "assistant" || !!next.m.sidechain;
+      return msgHtml(it.m, cont, end, it.i);
+    }).join("");
+  }
 
   // 工具调用条数：顶栏按钮上标个数字，隐藏时用户才知道「下面到底有没有东西」
   const toolN = msgs.reduce((n, m) => n + (m.tool ? 1 : 0), 0);
@@ -227,7 +318,11 @@ function renderChat() {
   const menu = [
     '<button data-act="reload" onclick="barMenuAct(\'reload\',this)">↻ 刷新本会话</button>',
     '<button data-act="copy" onclick="barMenuAct(\'copy\',this)">⧉ 复制恢复命令</button>',
+    '<button data-act="handoff" onclick="barMenuAct(\'handoff\',this)">🤝 移交给其他 Agent</button>',
+    '<button data-act="worktree" onclick="barMenuAct(\'worktree\',this)">🌳 在新 worktree 恢复</button>',
     '<button data-act="export" onclick="barMenuAct(\'export\',this)">⤓ 导出 Markdown</button>',
+    '<button data-act="fold" onclick="barMenuAct(\'fold\',this)">' +
+      (state.foldTurns ? "📖 展开所有过程" : "📕 过程折叠成一行") + '</button>',
     isEmbeddable(s)
       ? '<button data-act="embed" onclick="barMenuAct(\'embed\',this)">' +
           (embedOn ? "✕ 关闭页面内会话" : "💻 页面内继续对话") + '</button>' : "",
@@ -406,6 +501,15 @@ function barMenuAct(act, btn) {
   if (act === "reload") return reloadActive(btn);
   if (act === "copy") return copyCmd();
   if (act === "export") return doExport();
+  if (act === "handoff") return openHandoff();
+  if (act === "worktree") return resumeInWorktree();
+  if (act === "fold") {
+    state.foldTurns = !state.foldTurns;
+    try { localStorage.setItem("opensession.foldTurns", state.foldTurns ? "1" : "0"); } catch {}
+    renderChat();
+    toast(state.foldTurns ? "过程已折叠成一行（点「⋯」再切回）" : "过程已展开");
+    return;
+  }
   if (act === "embed") {
     // 传 null：按钮文案由下面按状态改，交给 toggleEmbed 改会把菜单项文字写死
     toggleEmbed(null);
