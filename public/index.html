@@ -28,10 +28,19 @@ if ("serviceWorker" in navigator) {
   <div id="head">
     <h1><span class="brand" title="OpenSession"><span class="blogo">📜 </span>OpenSession</span>
       <span class="headbtns">
-        <button class="iconbtn" onclick="refreshAll(this)" title="刷新会话列表">↻</button>
-        <button class="iconbtn" id="gwbtn" onclick="gwOpen()" title="网关：供应商池、模型寻址、Agent 指向">🔀</button>
-        <button class="iconbtn" id="toolsbtn" onclick="toolsOpen('todos')" title="增强面板：待办提取、Token 用量、Worktree 管理">🧰</button>
-        <button class="iconbtn" id="sidebtn" onclick="toggleSide()" title="隐藏左侧列表（Ctrl+B）">«</button>
+        <span class="mmwrap" id="mmwrap">
+          <button class="iconbtn" id="mmbtn" onclick="mainMenu(event)" aria-haspopup="true" aria-expanded="false" title="菜单：刷新 / 网关 / 增强面板 / 侧栏">☰</button>
+          <div id="mainmenu" role="menu">
+            <button onclick="mainMenuAct('refresh')">↻ 刷新会话列表</button>
+            <button onclick="mainMenuAct('gateway')">🔀 网关（供应商 / 模型寻址）</button>
+            <div class="mm-sep"></div>
+            <button onclick="mainMenuAct('todos')">🧰 增强面板 · 待办</button>
+            <button onclick="mainMenuAct('usage')">📊 增强面板 · Token 用量</button>
+            <button onclick="mainMenuAct('worktree')">🌳 增强面板 · Worktree</button>
+            <div class="mm-sep"></div>
+            <button data-side onclick="mainMenuAct('side')">« 隐藏左侧列表（Ctrl+B）</button>
+          </div>
+        </span>
         <button id="newbtn" onclick="openNew()">＋<span class="btnlong"> 新建会话</span></button>
       </span>
     </h1>

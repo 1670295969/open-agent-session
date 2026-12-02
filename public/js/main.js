@@ -22,6 +22,48 @@ function toggleSide() {
   applySideCollapsed(!state.sideCollapsed, true);
 }
 
+// ---- 顶栏「☰」主菜单 ----
+// 原来 ↻🔀🧰« 四个图标按钮挤在左上角，收成一个菜单。
+// 行为与原按钮一一对应；「隐藏/显示侧栏」文案随状态变。
+function mainMenu(e) {
+  if (e) { e.preventDefault(); e.stopPropagation(); }
+  const wrap = document.getElementById("mmwrap");
+  if (!wrap) return;
+  const open = !wrap.classList.contains("open");
+  wrap.classList.toggle("open", open);
+  const btn = document.getElementById("mmbtn");
+  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    const side = document.querySelector("#mainmenu button[data-side]");
+    if (side) side.textContent = state.sideCollapsed
+      ? "» 显示左侧列表（Ctrl+B）" : "« 隐藏左侧列表（Ctrl+B）";
+  }
+}
+
+function closeMainMenu() {
+  const wrap = document.getElementById("mmwrap");
+  if (wrap) wrap.classList.remove("open");
+  const btn = document.getElementById("mmbtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function mainMenuAct(act) {
+  closeMainMenu();
+  if (act === "refresh") return refreshAll(document.getElementById("mmbtn"));
+  if (act === "gateway") return gwOpen();
+  if (act === "todos") return toolsOpen("todos");
+  if (act === "usage") return toolsOpen("usage");
+  if (act === "worktree") return toolsOpen("worktree");
+  if (act === "side") return toggleSide();
+}
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#mmwrap")) closeMainMenu();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeMainMenu();
+});
+
 // ---- 手机档：列表 / 正文 两屏切换 ----
 // 桌面上 #side 和 #main 并排；手机屏放不下两个，改成 #main 覆盖整屏滑入。
 // 状态挂在 <html>.m-view：和 side-collapsed 同样的理由，正文会整体重绘，
