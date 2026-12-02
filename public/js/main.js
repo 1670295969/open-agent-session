@@ -172,10 +172,9 @@ function initSide() {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey &&
         (e.key === "k" || e.key === "K")) {
       e.preventDefault();
-      // 侧栏折叠时先展开，否则搜索框在屏幕外，聚焦了也看不见
-      if (state.sideCollapsed) applySideCollapsed(false, true);
-      const el = $("#search");
-      if (el) { el.focus(); el.select(); }
+      // 命令面板（借鉴 Orca Jump Anywhere）——原来是聚焦侧栏搜索框，
+      // 但折叠/分页时聚焦搜索并不能直达目标，面板一步跳过去更顺手。
+      openPalette();
     }
   });
 }
@@ -235,6 +234,11 @@ function initToolPref() {
     if (v === "0") state.toolOff = false;
     const f = localStorage.getItem(FOLD_KEY);
     if (f === "1") state.foldTurns = true;
+    // 文件改动面板是低频开关：只有明确开过（"1"）才记住，默认关
+    state.showFiles = localStorage.getItem("opensession.showFiles") === "1";
+    // 分屏宽度：只记忆比例；是否分屏本身不跨会话保留（重开页面回单栏）
+    const w = parseFloat(localStorage.getItem("opensession.splitW"));
+    if (w >= 20 && w <= 70) state.splitW = w;
   } catch {}
 }
 

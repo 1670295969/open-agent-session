@@ -8,6 +8,8 @@ const state = {
   typeFilter: "all", // all | codex | claude | pi | dsh | hermes
   listPage: 0,       // 列表分页页码（统一全类分页）
   msgs: null,        // 当前会话消息
+  loading: false,    // 主 pane 正在拉消息（renderChat 先画骨架再等数据）
+  loadErr: "",       // 主 pane 加载错误文案
   embedBusy: false,
   embedOpen: false,
   creating: false,   // 页面内新建会话是否在进行中（并发创建会互相覆盖界面）
@@ -26,6 +28,12 @@ const state = {
   // 回合折叠（借鉴 Antumi）：开启后每轮助手回答把「最终答案之前的过程」
   // 折成一行「⚙ 过程 N 步」。默认关 —— 关了和原来完全一样。
   foldTurns: false,
+  // 文件改动面板（借鉴 Orca Review AI Output）：是否在顶栏下方展开本会话改动文件清单。
+  showFiles: false,
+  // 分屏对照（借鉴 Orca Split Anything）：右栏独立只读 pane。null = 未分屏。
+  // 每个 pane 各自持有 active + msgs，全局 state.active/msgs 始终 = 左（主）pane。
+  split: null,
+  splitW: null,    // 右栏宽度百分比（拖拽分隔线调整，localStorage 记住）
   sideCollapsed: false, // 左侧列表是否折叠（localStorage 记住偏好）
   // 搜索：title = 只匹配标题/cwd（本地过滤，即时）；full = 服务端全文搜索
   searchMode: "title",

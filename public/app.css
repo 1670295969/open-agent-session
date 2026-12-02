@@ -1478,3 +1478,124 @@ button.danger:disabled { opacity: .55; cursor: default; }
   html.f-open #fbtn { flex: 0 1 auto; min-width: 96px; }
   #list { min-height: 120px; }
 }
+
+/* ========== Orca 借鉴三件套：文件面板 / 分屏 / 命令面板 ========== */
+
+/* ---------- 分屏对照（Split Anything） ----------
+   #main 仍是 flex column，.panes 接管其下全部空间并横向分栏。
+   每个 .pane 自己是一条 flex column：bar → (filepanel) → chat → inputbar，
+   #chat/#chatR 在栏内独立滚动，两栏互不牵动滚动位置。 */
+.panes { flex: 1; display: flex; flex-direction: row; min-height: 0; min-width: 0; }
+.pane {
+  flex: 1; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: hidden;
+}
+#splitbar {
+  flex: 0 0 5px; cursor: col-resize; background: transparent;
+  border-left: 1px solid var(--line-soft);
+  transition: background .12s;
+  touch-action: none; /* pointer 拖拽时防触屏滚动手势抢事件 */
+}
+#splitbar:hover, #splitbar:active { background: var(--accent); }
+#paneR { border-left: 1px solid var(--border); background: var(--bg); }
+/* 右栏精简栏：只做标识，不放操作按钮组（低频操作都在左栏） */
+.rbar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 14px; border-bottom: 1px solid var(--line);
+  background: var(--panel); flex-shrink: 0; min-width: 0;
+}
+.rbar .rtitle {
+  font-size: 13px; font-weight: 600; color: var(--txt);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.rbar .rmeta { font-size: 11.5px; color: var(--dim); white-space: nowrap; flex-shrink: 0; }
+.rbar .rgrow { flex: 1; }
+.rbar button {
+  flex-shrink: 0; padding: 4px 9px; font-size: 12px;
+  background: var(--panel2); border: 1px solid var(--border);
+  color: var(--dim); border-radius: 6px; cursor: pointer;
+}
+.rbar button:hover { color: var(--txt); border-color: var(--dim); }
+#chatR { flex: 1; overflow-y: auto; padding: 20px 22px 36px; min-height: 0; }
+/* 手机上分屏没意义（对照两个会话挤在 390px 里没法读）：右栏整体隐藏 */
+@media (max-width: 640px) {
+  #splitbar, #paneR { display: none; }
+}
+
+/* ---------- 文件改动面板（Review AI Output） ---------- */
+#filepanel {
+  flex-shrink: 0; max-height: 180px; overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel); padding: 8px 16px 10px;
+  font-size: 12.5px;
+}
+.fphead {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  color: var(--txt); font-weight: 600; margin-bottom: 6px;
+}
+.fpnote { color: var(--dim); font-weight: 400; font-size: 11.5px; }
+.fprow {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 3px 8px; border-radius: 6px; cursor: pointer;
+  font-family: var(--mono); min-width: 0;
+}
+.fprow:hover { background: var(--surf-2); }
+.fpname { color: var(--accent); white-space: nowrap; flex-shrink: 0; }
+.fpdir { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: 11.5px; }
+.fpcnt {
+  flex-shrink: 0; margin-left: auto; font-family: inherit;
+  color: var(--dim); background: var(--sunk); border: 1px solid var(--line);
+  border-radius: var(--r-pill); padding: 0 7px; font-size: 10.5px;
+}
+.fpempty { color: var(--dim); line-height: 1.7; }
+
+/* ---------- 列表行的分屏按钮（与 .delbtn 同族：hover 显形） ---------- */
+.item .splitbtn {
+  flex-shrink: 0; display: none; padding: 4px 6px; line-height: 1;
+  background: transparent; border: 1px solid transparent; border-radius: 5px;
+  color: var(--dim); cursor: pointer; font-size: 13px;
+}
+.item:hover .splitbtn { display: block; }
+.item .splitbtn:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ---------- Ctrl+K 命令面板（Jump Anywhere） ----------
+   挂 body + fixed，同 #peek：#main 整体重绘不影响它。 */
+#palwrap {
+  display: none; position: fixed; inset: 0; z-index: 120;
+  background: rgba(0, 0, 0, .45);
+  align-items: flex-start; justify-content: center;
+}
+#palwrap.show { display: flex; }
+.pal {
+  margin-top: 12vh; width: min(620px, 92vw);
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--r-lg); box-shadow: 0 18px 60px rgba(0, 0, 0, .6);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.palq {
+  padding: 14px 18px; font-size: 15px; color: var(--txt);
+  background: transparent; border: none; border-bottom: 1px solid var(--line);
+  outline: none;
+}
+.palq::placeholder { color: #6f7681; }
+.pallist { max-height: 46vh; overflow-y: auto; padding: 6px; }
+.palitem {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 12px; border-radius: 8px; cursor: pointer; min-width: 0;
+}
+.palitem.sel { background: var(--surf-2); box-shadow: inset 2px 0 0 var(--accent); }
+.palitem .palt {
+  flex: 1; min-width: 0; font-size: 13.5px; color: var(--txt);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.palitem .palcwd {
+  flex: 0 1 auto; min-width: 0; font-size: 11.5px; color: var(--dim);
+  font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.palitem .paltime { flex-shrink: 0; font-size: 11px; color: #6f7681; white-space: nowrap; }
+.palempty { padding: 24px; text-align: center; color: var(--dim); font-size: 13px; }
+.palfoot {
+  display: flex; gap: 16px; padding: 8px 16px;
+  border-top: 1px solid var(--line); background: var(--panel2);
+  font-size: 11.5px; color: var(--dim);
+}

@@ -56,6 +56,19 @@ function itemEl(s, withBadge) {
   // 删除按钮用 DOM API 绑定，不走内联 onclick——
   // 会话路径可能含中文、括号、单引号，拼进属性里容易把 onclick 打断
   if (!state.selectMode) {
+    // 分屏对照按钮（借鉴 Orca Split Anything）：悬停显现，点了在右栏只读打开。
+    // 只在已有主会话时给——没有左栏对照物，分屏没有意义。
+    if (state.active && state.active.file !== s.file) {
+      const sp = document.createElement("button");
+      sp.className = "splitbtn";
+      sp.title = "在右栏分屏对照打开";
+      sp.innerHTML = "◫";
+      sp.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openSplitRight(s);
+      });
+      div.appendChild(sp);
+    }
     const btn = document.createElement("button");
     btn.className = "delbtn";
     btn.title = "移入回收站";

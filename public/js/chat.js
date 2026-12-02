@@ -7,19 +7,26 @@ async function openSession(s) {
   // 手机档：选中会话后把正文滑进来（桌面档 applyMobileView 无副作用，
   // 因为 CSS 只在 ≤640px 时才会让 #main 位移）
   if (isPhone()) applyMobileView(true);
-  const main = $("#main");
-  main.innerHTML = '<div id="chat"><p style="color:var(--dim)">加载中…</p></div>';
+  state.loading = true;
+  renderChat();
   const url = "/api/session?file=" + encodeURIComponent(s.file) + "&tool=" + s.tool;
   let msgs;
   try { msgs = await (await fetch(url)).json(); }
   catch (e) {
-    main.innerHTML = '<div id="empty">解析失败: ' + esc(String(e)) + '</div>';
+    state.loading = false;
+    state.msgs = [];
+    state.loadErr = "解析失败: " + esc(String(e));
+    renderChat();
     return;
   }
+  state.loading = false;
   if (!Array.isArray(msgs)) {
-    main.innerHTML = '<div id="empty">解析失败: ' + esc(msgs && msgs.error || "") + '</div>';
+    state.msgs = [];
+    state.loadErr = "解析失败: " + esc(msgs && msgs.error || "");
+    renderChat();
     return;
   }
+  state.loadErr = "";
   state.msgs = msgs;
   renderChat();
 }
@@ -201,6 +208,55 @@ function fmtDur(s) {
     : (s / 86400).toFixed(1) + " 天";
 }
 
+/* ---------- 文件改动面板（借鉴 Orca Review AI Output） ----------
+ * 把整段会话里写类工具调用（files 字段，后端 parsers/collectFiles 抽取）
+ * 按出现顺序聚合成清单：每个文件标被改动次数。点击复用 fileview peek
+ * 预览——相对路径（apply_patch 的惯例）先用会话 cwd 拼成绝对路径，
+ * 拼错了也没关系：/api/peek 本身就按 cwd 再解析一次，两边取其一必中。
+ * 排序按「首次出现」：会话里先动过的文件排前面，和读时间线的心智一致。 */
+function fileChanges(msgs) {
+  const order = [];
+  const cnt = new Map();
+  for (const m of msgs) {
+    if (!Array.isArray(m.files)) continue;
+    for (const p of m.files) {
+      if (!cnt.has(p)) { cnt.set(p, 0); order.push(p); }
+      cnt.set(p, cnt.get(p) + 1);
+    }
+  }
+  return order.map((p) => ({ path: p, n: cnt.get(p) }));
+}
+
+function resolvePath(p, cwd) {
+  if (!p) return p;
+  if (/^([A-Za-z]:[\\/]|[~/])/.test(p) || p.startsWith("/")) return p;
+  return cwd ? String(cwd).replace(/[\\/]$/, "") + "/" + p : p;
+}
+
+function filePanelHtml(msgs, cwd) {
+  const list = fileChanges(msgs);
+  if (!list.length) {
+    return '<div id="filepanel"><div class="fpempty">' +
+      '本会话没有可识别的文件改动（Edit / Write / apply_patch 类调用为零）。<br>' +
+      '<span class="fpnote">注：通过 shell 重定向、sed -i 之类间接写文件的行为不统计。</span></div></div>';
+  }
+  // 按目录分组展示：同目录文件挨在一起，长路径不用每行重复读一遍前缀
+  const rows = list.map((f) => {
+    const abs = resolvePath(f.path, cwd);
+    const dir = abs.replace(/[\\/][^\\/]+$/, "");
+    const base = abs.slice(dir.length + 1);
+    return '<div class="fprow" data-file="' + escAttr(abs) + '" title="' + escAttr(abs) + '">' +
+      '<span class="fpname">' + esc(base) + '</span>' +
+      '<span class="fpdir">' + esc(shortCwd(dir)) + '</span>' +
+      (f.n > 1 ? '<span class="fpcnt">' + f.n + " 次</span>" : "") +
+      '</div>';
+  }).join("");
+  return '<div id="filepanel">' +
+    '<div class="fphead">' + list.length + " 个文件被改动" +
+      '<span class="fpnote">点击预览当前内容 · 相对路径已按会话目录解析</span></div>' +
+    rows + "</div>";
+}
+
 /* 跳转定位到某条消息前调用：如果它藏在折叠的「过程」带里，先把带展开，
    否则滚动/高亮会作用在一个 display 收起的节点上，跳了等于没跳。 */
 function expandBandFor(el) {
@@ -249,28 +305,9 @@ function renderTurns(visible) {
   return out;
 }
 
-function renderChat() {
-  const s = state.active;
-  const msgs = state.msgs || [];
-
-  // 正文不分页：一次性全部渲染。会话消息数最多几百条，直接铺完比翻页更好用
-  // （找上下文时不用来回翻页，Ctrl+F 浏览器内查找也能命中全部内容）。
-  // 无正文时给出解释，别只留一片空白
-  const emptyHint = msgs.length
-    ? ""
-    : '<div class="emptyhint">' +
-        '<div class="eh-title">该会话没有对话内容</div>' +
-        '<div class="eh-body">文件里只有会话元数据（启动记录 / 中断标记），没有用户提问和助手回复。' +
-        '常见原因：<br>' +
-        '· <b>codex exec</b> 启动后立即被中断（<code>turn_aborted</code>）<br>' +
-        '· 会话刚创建就退出，或上下文压缩后原消息被清理<br><br>' +
-        '可以点右上角「▶ 终端恢复会话」继续这个会话，或直接删除。' +
-      '</div>';
-  // 连续助手消息归成一组：组内不重复画角色行，只在组首标一次。
-  // 用户消息永远独立成块（问题本身就是一块，不跟上一轮混）。
-  // 🔴 隐藏工具调用后，「只有工具调用、没有正文和思考」的消息会变成一张空卡片
-  // （只剩角色行），必须先滤掉再算 cont/end —— 否则分组间距按不存在的消息走，
-  // 正文之间会冒出莫名其妙的空白。data-i 仍用原始序号，搜索定位不能错位。
+/* 消息体（chat 区内部 HTML）：两个 pane 共用同一套渲染。
+   返回 { visible, inner } —— visible 供顶栏统计，inner 是消息卡片串。 */
+function buildChatBody(msgs) {
   const visible = [];
   for (let i = 0; i < msgs.length; i++) if (!msgEmpty(msgs[i])) visible.push({ m: msgs[i], i });
   let html;
@@ -285,7 +322,6 @@ function renderChat() {
       return msgHtml(it.m, cont, end, it.i);
     }).join("");
   }
-
   // 工具调用条数：顶栏按钮上标个数字，隐藏时用户才知道「下面到底有没有东西」
   const toolN = msgs.reduce((n, m) => n + (m.tool ? 1 : 0), 0);
   // 全部消息都被滤掉（只有工具调用）时不能留白页 —— 说清楚为什么空、怎么切回去
@@ -296,7 +332,44 @@ function renderChat() {
         ' 次工具调用（命令 / 读写文件）。<br>工具调用默认隐藏，点右上角 <b>⚙ 命令</b> 可以展开查看。' +
         '</div></div>'
     : "";
-  const chat = '<div id="chat">' + html + (visible.length ? "" : onlyTools || emptyHint) + "</div>";
+  const emptyHint = msgs.length
+    ? ""
+    : '<div class="emptyhint">' +
+        '<div class="eh-title">该会话没有对话内容</div>' +
+        '<div class="eh-body">文件里只有会话元数据（启动记录 / 中断标记），没有用户提问和助手回复。' +
+        '常见原因：<br>' +
+        '· <b>codex exec</b> 启动后立即被中断（<code>turn_aborted</code>）<br>' +
+        '· 会话刚创建就退出，或上下文压缩后原消息被清理<br><br>' +
+        '可以点右上角「▶ 终端恢复会话」继续这个会话，或直接删除。' +
+      '</div>';
+  return { visible, toolN, inner: html + (visible.length ? "" : onlyTools || emptyHint) };
+}
+
+function renderChat() {
+  const s = state.active;
+
+  if (!s) {
+    $("#main").innerHTML = '<div id="empty"><div class="empty-emoji">🗂️</div>' +
+      "左侧选择一个会话查看内容<button onclick=\"openNew()\">＋ 新建会话</button></div>";
+    return;
+  }
+
+  if (state.loading) {
+    $("#main").innerHTML = '<div class="panes"><div class="pane">' +
+      '<div id="chat"><p style="color:var(--dim)">加载中…</p></div></div></div>';
+    return;
+  }
+  if (state.loadErr) {
+    $("#main").innerHTML = '<div class="panes"><div class="pane">' +
+      '<div id="empty">' + state.loadErr + '</div></div></div>';
+    return;
+  }
+
+  const msgs = state.msgs || [];
+  const body = buildChatBody(msgs);
+  const visible = body.visible;
+  const toolN = body.toolN;
+  const chat = '<div id="chat">' + body.inner + "</div>";
 
   const embedOn = state.embedOpen && isEmbeddable(s);
   const badge = isEmbeddable(s)
@@ -316,6 +389,8 @@ function renderChat() {
   // 顶栏还被挤成 4 行（实测 112px 高）。
   // 现在只留「高频开关 + 主操作」，低频四项收进 ⋯ 菜单，按钮合计约 270px。
   const menu = [
+    '<button data-act="files" onclick="barMenuAct(\'files\',this)">' +
+      (state.showFiles ? "✕ 收起文件改动面板" : "🗂 查看改动的文件") + '</button>',
     '<button data-act="reload" onclick="barMenuAct(\'reload\',this)">↻ 刷新本会话</button>',
     '<button data-act="copy" onclick="barMenuAct(\'copy\',this)">⧉ 复制恢复命令</button>',
     '<button data-act="handoff" onclick="barMenuAct(\'handoff\',this)">🤝 移交给其他 Agent</button>',
@@ -352,7 +427,19 @@ function renderChat() {
       '<button class="primary" id="resumebtn" onclick="doResume(this)" title="在终端里恢复这个会话">' +
         '▶<span class="btnhalf"> 恢复</span><span class="btnlong"> 终端恢复会话</span></button></div>';
 
-  $("#main").innerHTML = bar + chat + (isEmbeddable(s) ? inputBarHtml(embedOn) : "");
+  // 左栏 = 完整功能栏（含文件面板、嵌入输入条）；右栏（分屏时）= 精简对照栏
+  const panel = state.showFiles ? filePanelHtml(msgs, s.cwd) : "";
+  const leftPane = '<div class="pane" id="paneL">' + bar + panel + chat +
+    (isEmbeddable(s) ? inputBarHtml(embedOn) : "") + "</div>";
+
+  if (state.split && state.split.pane) {
+    $("#main").innerHTML = '<div class="panes">' + leftPane +
+      '<div id="splitbar" title="拖动调整宽度，双击还原"></div>' +
+      renderRightPane(state.split.pane) + "</div>";
+    bindSplitDrag();
+  } else {
+    $("#main").innerHTML = '<div class="panes">' + leftPane + "</div>";
+  }
   bindEmbedInput();
   syncInputBarClass();
   // 提问导航随会话内容重建：换会话 / 追加消息后，大纲里的条目必须跟着变，
@@ -365,6 +452,135 @@ function renderChat() {
   }
 }
 
+/* ---------- 分屏对照（借鉴 Orca Split Anything） ----------
+ * 右栏是独立的只读 pane：有自己的会话与消息缓存（state.split.pane），
+ * 但工具显隐 / Markdown / 折叠开关和左栏共用全局 state —— 对照读时
+ * 两边的「读法」必须一致，否则同一段对话两种呈现，没法比。
+ * 🔴 消息 data-i 序号两边会重复：outline / search 的跳转查询一律用
+ * `$("#chat")` 限定在左栏（#chat 只在左栏存在），不会误中右栏节点。 */
+function renderRightPane(p) {
+  const s = p.s;
+  const wstyle = state.splitW ? ' style="flex:0 0 ' + state.splitW + '%"' : "";
+  if (p.loading) {
+    return '<div class="pane" id="paneR"' + wstyle + '><div class="rbar">' +
+      '<span class="badge b-' + esc(s.tool) + '">' + esc(TOOL_LABELS[s.tool] || s.tool) + "</span>" +
+      '<span class="rtitle">' + esc(s.title) + '</span><span class="rgrow"></span>' +
+      '<button onclick="closeSplit()">✕</button></div>' +
+      '<div id="chatR"><p style="color:var(--dim)">加载中…</p></div></div>';
+  }
+  if (p.err) {
+    return '<div class="pane" id="paneR"' + wstyle + '><div class="rbar">' +
+      '<span class="rtitle">' + esc(s.title) + '</span><span class="rgrow"></span>' +
+      '<button onclick="closeSplit()">✕ 关闭</button></div>' +
+      '<div id="chatR"><p style="color:var(--dim)">' + esc(p.err) + "</p></div></div>";
+  }
+  const body = buildChatBody(p.msgs || []);
+  return '<div class="pane" id="paneR"' + wstyle + "><div class=\"rbar\">" +
+      '<span class="badge b-' + esc(s.tool) + '">' + esc(TOOL_LABELS[s.tool] || s.tool) + "</span>" +
+      '<span class="rtitle" title="' + escAttr(s.title) + '">' + esc(s.title) + "</span>" +
+      '<span class="rmeta">' + (p.msgs || []).length + " 条 · " + esc(shortCwd(s.cwd || "")) + "</span>" +
+      '<span class="rgrow"></span>' +
+      '<button onclick="swapSplit()" title="左右互换">⇄</button>' +
+      '<button onclick="closeSplit()" title="关闭对照（Esc）">✕ 关闭</button>' +
+    "</div>" +
+    '<div id="chatR">' + body.inner + "</div></div>";
+}
+
+// 在右栏打开一个会话（列表 ⧉ 按钮 / 命令面板 Alt+Enter 都走这里）
+async function openSplitRight(s) {
+  if (state.split && state.split.pane && state.split.pane.s.file === s.file) {
+    toast("该会话已在右栏");
+    return;
+  }
+  state.split = state.split || {};
+  state.split.pane = { s, msgs: null, loading: true, err: "" };
+  renderChat();
+  try {
+    const url = "/api/session?file=" + encodeURIComponent(s.file) + "&tool=" + s.tool;
+    const msgs = await (await fetch(url)).json();
+    if (!Array.isArray(msgs)) throw new Error(msgs && msgs.error || "解析失败");
+    state.split.pane.msgs = msgs;
+    state.split.pane.loading = false;
+  } catch (e) {
+    state.split.pane.err = String(e);
+    state.split.pane.loading = false;
+  }
+  renderChat();
+}
+
+function closeSplit() {
+  if (!state.split) return;
+  state.split = null;
+  renderChat();
+}
+
+// Esc 关闭分屏。用 capture：抢在 peek / 菜单的 Esc 委托之前判断。
+// 只读栏按钮的 title 里承诺了 Esc，这里兑现它。
+// 让路给更上层的浮层：命令面板开着 → 交给 palette；预览弹窗开着 → 只关弹窗
+// （PEEK.open 在 capture 阶段还是 true，peek 自己的委托在冒泡阶段才清）。
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !state.split) return;
+  if (typeof PAL !== "undefined" && PAL.open) return;
+  if (typeof PEEK !== "undefined" && PEEK.open) return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeSplit();
+}, true);
+
+// 左右互换：主栏（有顶栏完整操作）换到右栏那份，只读栏换成当前主会话
+function swapSplit() {
+  const r = state.split && state.split.pane;
+  if (!r || r.loading || r.err) return;
+  const ls = state.active, lmsgs = state.msgs;
+  state.active = r.s;
+  state.msgs = r.msgs;
+  state.split.pane = { s: ls, msgs: lmsgs, loading: false, err: "" };
+  renderList();
+  renderChat();
+}
+
+// 分隔线拖拽：宽度写成右栏 flex-basis 百分比，松手存 localStorage。
+// pointer 事件而不是 mouse —— 触屏笔记本也能拖。
+function bindSplitDrag() {
+  const sb = document.getElementById("splitbar");
+  if (!sb) return;
+  sb.addEventListener("dblclick", () => {
+    state.splitW = null;
+    try { localStorage.removeItem("opensession.splitW"); } catch {}
+    renderChat();
+  });
+  sb.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    sb.setPointerCapture(e.pointerId);
+    const main = $("#main").getBoundingClientRect();
+    const move = (ev) => {
+      const pct = ((main.right - ev.clientX) / main.width) * 100;
+      state.splitW = Math.min(70, Math.max(20, pct));
+      const r = document.getElementById("paneR");
+      if (r) r.style.flex = "0 0 " + state.splitW + "%";
+    };
+    const up = () => {
+      sb.removeEventListener("pointermove", move);
+      sb.removeEventListener("pointerup", up);
+      try { localStorage.setItem("opensession.splitW", String(state.splitW || "")); } catch {}
+    };
+    sb.addEventListener("pointermove", move);
+    sb.addEventListener("pointerup", up);
+  });
+}
+
+/* 消息序号 → 消息对象：左右两个 pane 的 data-i 是各自数组的下标，会重复。
+   靠 closest("#paneR") 判断点在哪个栏，取对应的消息数组，否则右栏复制会
+   张冠李戴拿到左栏的同序号消息。 */
+function msgFromPane(el) {
+  const i = el && el.closest(".msg") ? Number(el.closest(".msg").dataset.i) : -1;
+  const inR = !!(el && el.closest("#paneR"));
+  const arr = inR
+    ? (state.split && state.split.pane && state.split.pane.msgs) || []
+    : state.msgs || [];
+  return i >= 0 ? arr[i] : null;
+}
+
 // ---- 单条消息复制 ----
 // 用事件委托而不是给每个按钮绑 onclick：#chat 每次重绘都整体重建，
 // 逐个绑会在长会话里挂上几百个监听，且重绘后旧引用全部泄漏。
@@ -374,9 +590,7 @@ document.addEventListener("click", (e) => {
   if (tc) {
     e.stopPropagation();   // 别让点击冒泡到 <summary>，否则一复制就顺手折叠/展开
     e.preventDefault();
-    const wrap = tc.closest(".msg");
-    const i = wrap ? Number(wrap.dataset.i) : -1;
-    const m = (state.msgs || [])[i];
+    const m = msgFromPane(tc);
     const k = Number(tc.dataset.k);
     const f = m && Array.isArray(m.toolFull) ? m.toolFull[k] : null;
     if (!f) return;
@@ -386,9 +600,7 @@ document.addEventListener("click", (e) => {
   const btn = e.target.closest(".msgcopy");
   if (!btn) return;
   e.stopPropagation();
-  const wrap = btn.closest(".msg");
-  const i = wrap ? Number(wrap.dataset.i) : -1;
-  const m = (state.msgs || [])[i];
+  const m = msgFromPane(btn);
   if (!m) return;
   // 复制「原文」：正文 + 工具调用，不带思考（思考是旁注，混进去反而不好用）。
   // 想看思考就展开后手动选中。
@@ -503,6 +715,12 @@ function barMenuAct(act, btn) {
   if (act === "export") return doExport();
   if (act === "handoff") return openHandoff();
   if (act === "worktree") return resumeInWorktree();
+  if (act === "files") {
+    state.showFiles = !state.showFiles;
+    try { localStorage.setItem("opensession.showFiles", state.showFiles ? "1" : "0"); } catch {}
+    renderChat();
+    return;
+  }
   if (act === "fold") {
     state.foldTurns = !state.foldTurns;
     try { localStorage.setItem("opensession.foldTurns", state.foldTurns ? "1" : "0"); } catch {}

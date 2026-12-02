@@ -225,9 +225,10 @@ function closePeek() {
 
 /* 全局点击委托：正文里的 .filelink / 预览弹窗里的目录条目都走这里。
    顶栏的 .cwdpath 也算 —— 它是 <a data-file>，正好一套逻辑。
+   文件改动面板的 .fprow 是 <div>（不是 <a>），单独列进选择器。
    为什么用委托：#chat 每次重绘整体重建，逐个绑监听会泄漏。 */
 document.addEventListener("click", (e) => {
-  const a = e.target.closest("a.filelink, a.pke, a.cwdpath");
+  const a = e.target.closest("a.filelink, a.pke, a.cwdpath, div.fprow");
   if (!a) return;
   e.preventDefault();
   e.stopPropagation();
