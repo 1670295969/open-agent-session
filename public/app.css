@@ -248,6 +248,52 @@ html.side-collapsed #bar { padding-left: 108px; }
 }
 .ghead .gcount { font-size: 11.5px; font-weight: 400; color: #6f757c; }
 
+/* 分组引导线（Antumi 树形分组）：组头下方一条 1px 细线把该组各行串起来，
+   只给「左轨」不画框，浅到几乎看不见，扫读时能感知归属 */
+.ggroup {
+  position: relative;
+  padding-left: 13px;
+  border-left: 1px solid var(--line-soft);
+  margin-left: 6px;
+}
+.ggroup > .ghead { padding-left: 0; }
+
+/* hover 会话预览卡（Antumi task-row hover peek）：挂 body、fixed 定位。
+   发丝边 + 面板底，不用阴影堆层次；宽度贴合侧栏与正文之间的空间 */
+.sesspeek {
+  display: none; position: fixed; z-index: 60; width: 320px; max-width: 42vw;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel2); font-size: 12.5px; line-height: 1.55;
+  pointer-events: none; opacity: 0; transition: opacity .12s .04s;
+}
+.sesspeek.show { display: block; opacity: 1; pointer-events: auto; }
+.sesspeek .spt {
+  font-size: 13.5px; color: var(--txt); margin-bottom: 4px;
+  white-space: normal; word-break: break-all;
+}
+.sesspeek .spmeta {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-family: var(--mono); font-size: 11.5px; color: var(--dim);
+  padding-bottom: 7px; border-bottom: 1px dashed var(--line-soft);
+}
+.sesspeek .sprow {
+  display: flex; align-items: flex-start; gap: 7px; margin-top: 7px;
+}
+.sesspeek .spk {
+  flex-shrink: 0; font-size: 11px; color: #6f757c; padding-top: 2px;
+  font-family: var(--mono);
+}
+.sesspeek code {
+  flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; color: #a9b2be;
+  background: var(--sunk); border-radius: 5px; padding: 3px 7px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sesspeek .sprow button {
+  flex-shrink: 0; padding: 2px 6px; line-height: 1; border-radius: 5px;
+  background: transparent; border: 1px solid transparent; color: var(--dim); cursor: pointer;
+}
+.sesspeek .sprow button:hover { color: var(--accent); border-color: var(--line); }
+
 #listpager {
   padding: 8px 12px; display: flex; align-items: center; justify-content: center;
   gap: 9px; font-size: 12.5px; color: var(--dim); border-top: 1px solid var(--border);

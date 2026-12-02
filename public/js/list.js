@@ -40,14 +40,16 @@ function itemEl(s, withBadge) {
     ? '<span class="chk' + (picked ? " on" : "") + '"></span>'
     : "";
 
+  // 供 hover 预览卡取数（DOM 属性引用，不进 HTML）
+  div._s = s;
   div.innerHTML =
     check +
     '<div class="body">' +
-      '<div class="title" title="' + escAttr(s.title) + '">' + esc(s.title) + '</div>' +
+      '<div class="title">' + esc(s.title) + '</div>' +
       '<div class="meta">' + badge + emptyTag +
         '<span>' + fmtTime(s.mtime) + '</span>' +
         '<span>' + fmtSize(s.size) + '</span>' +
-        '<span title="' + escAttr(s.cwd) + '">' + esc(shortCwd(s.cwd)) + '</span>' +
+        '<span>' + esc(shortCwd(s.cwd)) + '</span>' +
       '</div>' +
     '</div>';
 
@@ -97,16 +99,20 @@ function renderList() {
     // 单类型 / 搜索：平铺，带徽标
     for (const s of pageItems) list.appendChild(itemEl(s, true));
   } else {
-    // 「全部」视图：页内按工具分组，分页统一由底部全类分页器控制
+    // 「全部」视图：页内按工具分组，分页统一由底部全类分页器控制。
+    // 每组包进 .ggroup：左侧细引导线把行串到组头（Antumi 树形分组观感）
     for (const tool of ["codex", "claude", "pi", "dsh", "hermes"]) {
       const items = pageItems.filter((s) => s.tool === tool);
       if (!items.length) continue;
+      const g = document.createElement("div");
+      g.className = "ggroup";
       const gh = document.createElement("div");
       gh.className = "ghead";
       gh.innerHTML = '<span class="badge b-' + tool + '">' + TOOL_LABELS[tool] + '</span>' +
         '<span class="gcount">' + items.length + ' 个</span>';
-      list.appendChild(gh);
-      for (const s of items) list.appendChild(itemEl(s, false));
+      g.appendChild(gh);
+      for (const s of items) g.appendChild(itemEl(s, false));
+      list.appendChild(g);
     }
   }
 
@@ -201,6 +207,81 @@ function updateStats() {
 function bindSearch() {
   bindSearchMode();
   bindTimeChips();
+  bindSessPeek();
+}
+
+/* ---------- hover 会话预览卡（借鉴 Antumi task-row hover peek） ----------
+ * 列表行标题/路径都被省略号截断，原生 title 要等 ~1s 且样式不可控。
+ * 悬停 380ms 在行右侧弹卡：标题全文、时间/体积、cwd 全文、续接命令（可复制）。
+ * 挂 body + position:fixed：#list 有 overflow-y，挂在里面会被裁。 */
+const SP = { timer: 0, el: null, shownFor: null };
+
+function spEl() {
+  if (SP.el && document.body.contains(SP.el)) return SP.el;
+  const box = document.createElement("div");
+  box.className = "sesspeek";
+  box.addEventListener("mouseleave", hideSessPeek);
+  box.addEventListener("click", (e) => {
+    const cp = e.target.closest("[data-copy]");
+    if (!cp || !SP.shownFor) return;
+    const s = SP.shownFor;
+    if (cp.dataset.copy === "cmd") copyText(s.resumeCmd, "已复制续接命令");
+    if (cp.dataset.copy === "cwd") copyText(s.cwd, "已复制工作目录");
+  });
+  document.body.appendChild(box);
+  SP.el = box;
+  return box;
+}
+
+function showSessPeek(itemDiv) {
+  const s = itemDiv._s;
+  if (!s || state.selectMode) return;
+  const rect = itemDiv.getBoundingClientRect();
+  if (!rect.height) return;
+  const box = spEl();
+  SP.shownFor = s;
+  box.innerHTML =
+    '<div class="spt">' + esc(s.title) + "</div>" +
+    '<div class="spmeta"><span class="badge b-' + esc(s.tool) + '">' +
+      esc(TOOL_LABELS[s.tool] || s.tool) + "</span>" +
+      "<span>" + fmtTime(s.mtime) + "</span><span>" + fmtSize(s.size) + "</span></div>" +
+    (s.cwd ? '<div class="sprow"><span class="spk">目录</span><code>' + esc(s.cwd) +
+      '</code><button data-copy="cwd" title="复制路径">⧉</button></div>' : "") +
+    (s.resumeCmd ? '<div class="sprow"><span class="spk">续接</span><code>' + esc(s.resumeCmd) +
+      '</code><button data-copy="cmd" title="复制命令">⧉</button></div>' : "");
+  box.classList.add("show");
+  // 定位：贴着列表右缘；贴近底边时向上翻，防止卡片溢出视口
+  const lr = $("#list").getBoundingClientRect();
+  box.style.left = lr.right + 10 + "px";
+  const h = box.offsetHeight || 150;
+  let top = rect.top;
+  if (top + h > window.innerHeight - 12) top = Math.max(12, window.innerHeight - h - 12);
+  box.style.top = top + "px";
+}
+
+function hideSessPeek() {
+  clearTimeout(SP.timer);
+  SP.shownFor = null;
+  if (SP.el) SP.el.classList.remove("show");
+}
+
+function bindSessPeek() {
+  const list = $("#list");
+  if (!list) return;
+  list.addEventListener("mouseover", (e) => {
+    const it = e.target.closest(".item");
+    if (!it || !it._s) return;
+    clearTimeout(SP.timer);
+    // 已弹卡时移到别的行：快速切换；冷启动悬停：380ms 防路过误弹
+    const delay = SP.el && SP.el.classList.contains("show") ? 80 : 380;
+    SP.timer = setTimeout(() => showSessPeek(it), delay);
+  });
+  list.addEventListener("mouseout", (e) => {
+    const to = e.relatedTarget;
+    if (to && to.closest && (to.closest(".sesspeek") || to.closest(".item"))) return;
+    hideSessPeek();
+  });
+  list.addEventListener("scroll", () => { if (SP.shownFor) hideSessPeek(); });
 }
 
 // 时间筛选 chip
