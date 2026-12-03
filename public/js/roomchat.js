@@ -60,7 +60,7 @@ function rmRender() {
   if (!bar) return;
   if (RM.tab === "rooms") {
     bar.innerHTML = '<h2>👥 群聊 · 多 Agent 会话室</h2><span class="grow"></span>' +
-      '<button onclick="rmFeishuTab()">📱 飞书桥</button>' +
+      '<button onclick="rmFeishuTab()">📱 群聊桥</button>' +
       '<button onclick="openRoomModal()">＋ 新建群聊</button>' +
       '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
     inp.innerHTML = "";
@@ -80,8 +80,8 @@ function rmRender() {
     '<span class="rcwd" title="' + escAttr(room.cwd) + '">' + esc(room.cwd) + '</span>' +
     '<span class="grow"></span>' +
     '<span id="rmstatus"></span>' +
-    '<button onclick="rmBindFeishu(\'' + room.id + '\')" title="绑定/查看飞书会话">' +
-    (room.feishuChatId ? '📱 已接飞书' : '📱 接飞书') + '</button>' +
+    '<button onclick="rmBindFeishu(\'' + room.id + '\')" title="绑定/查看飞书或 Lark 会话">' +
+    (room.feishuChatId || room.larkChatId ? '📱 已接' + (room.feishuChatId ? '飞书' : '') + (room.larkChatId ? (room.feishuChatId ? '+Lark' : 'Lark') : '') : '📱 接桥') + '</button>' +
     '<button onclick="rmStop()" title="终止当前成员并清空队列">■ 停止</button>' +
     '<button onclick="rmDeleteRoom()">🗑 删房</button>' +
     '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
@@ -468,12 +468,18 @@ document.addEventListener("keydown", (e) => {
   if (document.documentElement.classList.contains("room-open")) { rmClose(); e.stopPropagation(); }
 }, true);
 
-// ================= 飞书桥 =================
-// 群聊 ↔ 飞书会话：一个飞书群/私聊绑定一个 OpenSession 房间。
-// 连接用官方 SDK 长连接（本机无需公网回调），在飞书群里对机器人
-// 发「配对 <房间id>」完成绑定；房间里的 agent 回答自动发回该群。
+// ================= 群聊桥（飞书 + Lark） =================
+// 群聊 ↔ IM 会话：一个飞书/Lark 群（或私聊）绑定一个 OpenSession 房间。
+// 两路独立连接，互不拖垮。连接用官方 SDK 长连接（本机无需公网回调），
+// 在群里对机器人发「配对 <房间id>」完成绑定；房间里的 agent 回答自动发回该群。
+// Lark（国际版）与飞书是两套应用：开放平台域名不同（larksuite.com），
+// 凭据各自填写，SDK 用 domain 参数切换。
 
 const FS = { cfg: null, st: null, timer: null };
+const FS_PLATS = [
+  { key: "feishu", name: "飞书", icon: "📱", dev: "open.feishu.cn" },
+  { key: "lark", name: "Lark", icon: "🌐", dev: "open.larksuite.com" },
+];
 
 function rmFeishuTab() {
   RM.tab = "feishu";
@@ -488,7 +494,7 @@ function rmLeaveFeishu() {
 async function rmRenderFeishu() {
   const bar = $("#roombar"), body = $("#roombody"), inp = $("#roominput");
   bar.innerHTML = '<button onclick="rmBackHall()" title="返回房间列表">←</button>' +
-    '<h2>📱 飞书桥</h2><span class="grow"></span>' +
+    '<h2>📱 群聊桥 · 飞书 / Lark</h2><span class="grow"></span>' +
     '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
   inp.innerHTML = ""; inp.className = "";
   body.innerHTML = '<div class="rmempty">加载中…</div>';
@@ -502,113 +508,147 @@ async function rmRenderFeishu() {
   body.innerHTML = fsPanelHtml();
 }
 
-function fsBadge() {
-  const s = FS.st && FS.st.status;
+function fsBadge(plat) {
+  const s = FS.st && FS.st.platforms && FS.st.platforms[plat];
   const map = { open: ["● 已连接", "#4caf7d"], connecting: ["○ 连接中", "#d8a13c"],
     reconnecting: ["○ 重连中", "#d8a13c"], error: ["✕ 出错", "#e05b5b"], off: ["— 未连接", "#777"] };
-  const [txt, color] = map[s] || map.off;
+  const [txt, color] = map[(s && s.status) || "off"] || map.off;
   return '<span style="color:' + color + '">' + txt + '</span>' +
-    (s === "error" && FS.st.lastError ? ' <span class="fserr">' + esc(FS.st.lastError) + '</span>' : "");
+    (s && s.status === "error" && s.lastError ? ' <span class="fserr">' + esc(s.lastError) + '</span>' : "");
+}
+
+function fsPlatCard(p) {
+  const c = (FS.cfg && FS.cfg[p.key]) || {};
+  return '<div class="fscard"><h4>' + p.icon + ' ' + p.name + ' <span class="fsplat-tag">' + p.dev + '</span></h4>' +
+    '<div class="fsstatus" data-plat="' + p.key + '">' + fsBadge(p.key) + '</div>' +
+    '<div class="rrow"><label>App ID</label><input id="fs-appid-' + p.key + '" placeholder="cli_xxxxxxxx" value="' + escAttr(c.appId || "") + '"></div>' +
+    '<div class="rrow"><label>App Secret</label><input id="fs-secret-' + p.key + '" type="password" placeholder="' +
+    (c.hasSecret ? escAttr(c.secretMask) + '（留空不改）' : "粘贴 App Secret") + '"></div>' +
+    '<div class="fshrow">' +
+    '<button onclick="fsSave(\'' + p.key + '\')">保存凭据</button>' +
+    '<button class="primary" onclick="fsStart(\'' + p.key + '\')">启动连接</button>' +
+    '<button onclick="fsStop(\'' + p.key + '\')">断开</button></div>' +
+    '<div class="fsnote">接入步骤（' + p.dev + ' 建「企业自建应用」）：' +
+    '① 添加「机器人」能力；② 权限管理批量导入 <code>im:message</code>（读取+发送）；' +
+    '③ 保存本页凭据并启动连接；④ 「事件与回调」选<b>使用长连接接收事件</b>，添加事件 <code>im.message.receive_v1</code>（须先连上才允许保存）；' +
+    '⑤ 发布版本。之后把机器人拉进群，发「配对 &lt;房间id&gt;」接入。改动凭据后需断开重连生效。</div></div>';
 }
 
 function fsPanelHtml() {
-  const c = FS.cfg || {};
   const bindings = (FS.st && FS.st.bindings) || [];
   return '<div class="fsp">' +
-    '<div class="fscard"><h4>连接状态</h4><div class="fsstatus">' + fsBadge() + '</div>' +
-    '<div class="fshrow">' +
-    '<button class="primary" onclick="fsStart()">启动连接</button>' +
-    '<button onclick="fsStop()">断开</button></div>' +
-    '<div class="fsnote">连接方式：飞书官方长连接，本机无需公网地址。' +
-    '启动后在飞书群里 @机器人 发「配对 &lt;房间id&gt;」即可接入群聊。</div></div>' +
-
-    '<div class="fscard"><h4>应用凭据（飞书开放平台 · 企业自建应用）</h4>' +
-    '<div class="rrow"><label>App ID</label><input id="fs-appid" placeholder="cli_xxxxxxxx" value="' + escAttr(c.appId || "") + '"></div>' +
-    '<div class="rrow"><label>App Secret</label><input id="fs-secret" type="password" placeholder="' +
-    (c.hasSecret ? escAttr(c.secretMask) + '（留空不改）' : "粘贴 App Secret") + '"></div>' +
-    '<div class="fshrow"><button onclick="fsSave()">保存凭据</button></div>' +
-    '<div class="fsnote">应用需开通「机器人」能力，订阅事件 im.message.receive_v1，' +
-    '权限勾选 im:message（读取+发送）。改动凭据后需断开重连生效。</div></div>' +
-
+    FS_PLATS.map(fsPlatCard).join("") +
     '<div class="fscard"><h4>已绑定的会话</h4>' +
     (bindings.length ? bindings.map((b) =>
       '<div class="fsbind"><span>' + esc(b.roomTitle) + '</span>' +
+      '<span class="fsplat-tag">' + (b.plat === "lark" ? "Lark" : "飞书") + '</span>' +
       '<code title="' + escAttr(b.chatId) + '">' + esc(b.chatId) + '</code>' +
-      '<button onclick="fsUnbind(\'' + b.roomId + '\')">解绑</button></div>').join("")
-      : '<div class="fsnote">还没有绑定。在飞书群里对机器人发：配对 &lt;房间id&gt;</div>') +
+      '<button onclick="fsUnbind(\'' + b.roomId + '\',\'' + b.plat + '\')">解绑</button></div>').join("")
+      : '<div class="fsnote">还没有绑定。在飞书/Lark 群里对机器人发：配对 &lt;房间id&gt;</div>') +
     '</div></div>';
 }
 
-async function fsSave() {
-  const body = { appId: $("#fs-appid").value.trim() };
-  const sec = $("#fs-secret").value.trim();
+async function fsSave(plat) {
+  const body = { plat, appId: $("#fs-appid-" + plat).value.trim() };
+  const sec = $("#fs-secret-" + plat).value.trim();
   if (sec) body.appSecret = sec;
   try {
     FS.cfg = await rmFetch("/api/feishu/config", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    $("#fs-secret").value = "";
-    toast("凭据已保存");
+    toast(plat === "lark" ? "Lark 凭据已保存" : "飞书凭据已保存");
     $("#roombody").innerHTML = fsPanelHtml();
   } catch (e) { toast("保存失败: " + e.message); }
 }
 
-async function fsStart() {
+async function fsStart(plat) {
   try {
-    toast("正在连接飞书…");
-    await rmFetch("/api/feishu/start", { method: "POST" });
+    toast("正在连接" + (plat === "lark" ? " Lark…" : "飞书…"));
+    await rmFetch("/api/feishu/start", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plat }),
+    });
     FS.st = await rmFetch("/api/feishu/status");
     $("#roombody").innerHTML = fsPanelHtml();
-  } catch (e) { toast("启动失败: " + e.message); }
+  } catch (e) { toast("启动失败: " + e.message); FS.st = await rmFetch("/api/feishu/status").catch(() => FS.st); $("#roombody").innerHTML = fsPanelHtml(); }
 }
 
-async function fsStop() {
+async function fsStop(plat) {
   try {
-    await rmFetch("/api/feishu/stop", { method: "POST" });
+    await rmFetch("/api/feishu/stop", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plat }),
+    });
     FS.st = await rmFetch("/api/feishu/status");
     $("#roombody").innerHTML = fsPanelHtml();
   } catch (e) { toast(e.message); }
 }
 
-async function fsUnbind(roomId) {
+async function fsUnbind(roomId, plat) {
   try {
     await rmFetch("/api/feishu/bind", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomId, chatId: "" }),
+      body: JSON.stringify({ roomId, chatId: "", plat }),
     });
     FS.st = await rmFetch("/api/feishu/status");
+    if (RM.cur && RM.cur.room) {
+      if (plat === "lark") RM.cur.room.larkChatId = "";
+      else RM.cur.room.feishuChatId = "";
+    }
     $("#roombody").innerHTML = fsPanelHtml();
     toast("已解绑");
   } catch (e) { toast(e.message); }
 }
 
-// 房间工具栏 📱：显示配对码（可复制）+ 手动填 chat_id + 解绑
+// 房间工具栏 📱：显示配对码（可复制）+ 手动填 chat_id + 解绑（飞书 / Lark 两路）
 async function rmBindFeishu(roomId) {
   let st = null;
   try { st = await rmFetch("/api/feishu/status"); } catch {}
-  const cur = (RM.cur && RM.cur.room && RM.cur.room.feishuChatId) || "";
-  const msg = "把飞书群/私聊接到这个房间。\n\n" +
-    "① 推荐：在飞书里对机器人发消息「配对 " + roomId + "」\n" +
-    "② 或直接粘贴 chat_id（oc_ 开头）绑定；留空并确定 = 解绑。\n\n" +
-    (cur ? "当前已绑定：" + cur + "\n" : "") +
-    "桥连接状态：" + ((st && st.status) || "未知");
+  const room = (RM.cur && RM.cur.room) || {};
+  const pf = (st && st.platforms) || {};
+  const sTxt = (k) => { const s = pf[k]; return s ? s.status : "off"; };
+  const msg = "把飞书/Lark 群（或私聊）接到这个房间，桥状态：飞书=" + sTxt("feishu") + "，Lark=" + sTxt("lark") + "\n\n" +
+    "输入内容（三选一）：\n" +
+    "① 直接确定 = 复制配对码，去群里对机器人发「配对 " + roomId + "」（绑到消息来源那一路）\n" +
+    "② 粘贴 chat_id（oc_ 开头）＝绑定飞书侧；加后缀空格 lark（如 oc_xxx lark）＝绑 Lark 侧\n" +
+    "③ 留空并确定 = 两侧全部解绑\n\n" +
+    "当前绑定：" +
+    (room.feishuChatId ? "\n  飞书 " + room.feishuChatId : "") +
+    (room.larkChatId ? "\n  Lark " + room.larkChatId : "") +
+    (!room.feishuChatId && !room.larkChatId ? "无" : "");
   const v = prompt(msg, roomId);
   if (v === null) return;
   const t = v.trim();
   if (t === roomId) return;                 // 没改，只是复制了配对码 → 不动
-  if (t !== "" && !t.startsWith("oc_")) {
-    return toast("chat_id 应以 oc_ 开头（留空 = 解绑，或改用飞书内「配对」指令）");
+  let plat = "feishu", chatId = t;
+  const sp = t.match(/^(oc_\S+)\s+(feishu|lark)$/i);
+  if (sp) { chatId = sp[1]; plat = sp[2].toLowerCase(); }
+  else if (t !== "" && !t.startsWith("oc_")) {
+    return toast("chat_id 应以 oc_ 开头（留空 = 两侧解绑，或改用群内「配对」指令）");
   }
-  const chatId = t;                          // 空串 = 解绑
   try {
+    if (t === "") {
+      for (const [fld, k] of [["feishuChatId", "feishu"], ["larkChatId", "lark"]]) {
+        if (room[fld]) {
+          await rmFetch("/api/feishu/bind", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ roomId, chatId: "", plat: k }),
+          });
+          room[fld] = "";
+        }
+      }
+      rmRender();
+      return toast("已解绑两侧");
+    }
     const r = await rmFetch("/api/feishu/bind", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomId, chatId }),
+      body: JSON.stringify({ roomId, chatId, plat }),
     });
-    RM.cur.room.feishuChatId = r.feishuChatId;
+    room.feishuChatId = r.feishuChatId;
+    room.larkChatId = r.larkChatId;
     rmRender();
-    toast(chatId ? "已绑定该飞书会话" : "已解绑");
+    toast("已绑定" + (plat === "lark" ? " Lark" : "飞书") + "会话");
   } catch (e) { toast(e.message); }
 }
 
@@ -618,10 +658,13 @@ function fsPoll() {
     if (RM.tab !== "feishu") return rmLeaveFeishu();
     try {
       const st = await rmFetch("/api/feishu/status");
-      const changed = FS.st && st.status !== FS.st.status;
+      const old = (FS.st && FS.st.platforms) || {}, nw = st.platforms || {};
+      const changed = FS_PLATS.some((p) => (old[p.key] || {}).status !== (nw[p.key] || {}).status);
       FS.st = st;
-      const el = document.querySelector(".fsstatus");
-      if (el) el.innerHTML = fsBadge();
+      for (const p of FS_PLATS) {           // 每路状态就地更新
+        const el = document.querySelector('.fsstatus[data-plat="' + p.key + '"]');
+        if (el) el.innerHTML = fsBadge(p.key);
+      }
       if (changed) $("#roombody").innerHTML = fsPanelHtml();
     } catch {}
   }, 4000);
