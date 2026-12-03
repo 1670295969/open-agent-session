@@ -401,6 +401,10 @@ function renderChat() {
     isEmbeddable(s)
       ? '<button data-act="embed" onclick="barMenuAct(\'embed\',this)">' +
           (embedOn ? "✕ 关闭页面内会话" : "💻 页面内继续对话") + '</button>' : "",
+    // 接管到飞书：复制「接管 <tool>:<id>」指令，粘到飞书/Lark 群里对机器人发，
+    // 这个会话就被投影成房间遥控器（botmux 式）。hermes 只读存储接不了，不显示。
+    isEmbeddable(s) && (s.id || s.file)
+      ? '<button data-act="takeover" onclick="barMenuAct(\'takeover\',this)">📱 接管到飞书（复制指令）</button>' : "",
   ].join("");
   const bar = '<div id="bar">' +
       '<button id="backbtn" onclick="backToList()" title="返回会话列表">‹ 列表</button>' +
@@ -732,6 +736,14 @@ function barMenuAct(act, btn) {
     // 传 null：按钮文案由下面按状态改，交给 toggleEmbed 改会把菜单项文字写死
     toggleEmbed(null);
     if (btn) btn.textContent = state.embedOpen ? "✕ 关闭页面内会话" : "💻 页面内继续对话";
+    return;
+  }
+  if (act === "takeover") {
+    const s = state.active || {};
+    // dsh 的恢复 id 是带 session- 前缀的目录名（与扫描器 id 一致），
+    // 接管指令里直接用同一条，和机器人端的匹配规则对得上。
+    const cmd = "接管 " + (s.tool || "") + ":" + (s.id || "");
+    copyText(cmd, "已复制「" + cmd + "」—— 到飞书/Lark 群里对机器人发这句即可接管本会话");
   }
 }
 

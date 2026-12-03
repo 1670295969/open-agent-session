@@ -104,7 +104,7 @@ function rmHallHtml() {
     const last = r.lastMsg ? esc(r.lastMsg.text) + ' <i>' + fmtTime(r.lastMsg.ts) + '</i>' : '（还没有消息）';
     return '<div class="rmcard" onclick="rmEnter(\'' + r.id + '\')">' +
       '<div class="rmctop"><b>' + esc(r.title) + '</b>' +
-      '<span class="rmode">' + (r.mode === "mention" ? "点名" : "广播") + '</span></div>' +
+      '<span class="rmode">' + (r.kind === "takeover" ? "🎛 接管" : (r.mode === "mention" ? "点名" : "广播")) + '</span></div>' +
       '<div class="rmmetas">' + r.members.map((m) =>
         '<span class="badge b-' + esc(m.tool) + '">' + esc(m.name) + '</span>').join(" ") + '</div>' +
       '<div class="rmlast">' + last + '</div>' +
@@ -538,6 +538,10 @@ function fsPanelHtml() {
   const bindings = (FS.st && FS.st.bindings) || [];
   return '<div class="fsp">' +
     FS_PLATS.map(fsPlatCard).join("") +
+    '<div class="fscard"><h4>🎛 两种玩法</h4><div class="fsnote">' +
+    '<b>配对</b> —— 在飞书/Lark 群里发 <code>配对 &lt;房间id&gt;</code>：这个群变成多 Agent 协作室的投影，全员共享时间线、agent 互相接力。<br>' +
+    '<b>接管</b>（botmux 式）—— 在任意会话页「⋯ → 📱 接管到飞书」复制指令，或直接在群里发 <code>接管 &lt;tool&gt;:&lt;会话id&gt;</code>：把一个已存在的 CLI 会话接成遥控器，你发的每句话都 resume 原会话，agent 全程记得历史，回复以纯文本发回。<code>解除接管</code> 断开（只删投影房间，原会话文件不动）。<br>' +
+    '接管支持 claude / codex / pi / dsh（hermes 只读存储不行）。同一个群同时只能接一个会话；⚠️ 若原终端窗口还开着，两边会各拿一份上下文，建议关掉原窗口。</div></div>' +
     '<div class="fscard"><h4>已绑定的会话</h4>' +
     (bindings.length ? bindings.map((b) =>
       '<div class="fsbind"><span>' + esc(b.roomTitle) + '</span>' +
