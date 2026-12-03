@@ -32,4 +32,14 @@ function openBrowser() {
 server.listen(PORT, "127.0.0.1", () => {
   console.log(`OpenSession: http://localhost:${PORT}`);
   openBrowser();
+  // 飞书桥：上次是开着的就尝试自动重连（凭据在配置里，长连接由飞书侧发起）。
+  // 失败不影响主服务——只是桥没连上，用户在飞书桥面板里能手动重试。
+  try {
+    const fsStore = require("./lib/feishu/store");
+    const fsBridge = require("./lib/feishu/bridge");
+    const cfg = fsStore.load();
+    if (cfg.enabled && cfg.appId && cfg.appSecret) {
+      fsBridge.start(cfg).catch((e) => console.log("飞书桥自动重连失败:", e.message || e));
+    }
+  } catch {}
 });

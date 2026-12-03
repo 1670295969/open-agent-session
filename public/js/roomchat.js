@@ -42,6 +42,7 @@ function rmLeave() {
   if (RM.es) { RM.es.close(); RM.es = null; }
   RM.cur = null;
   RM.live = {};
+  rmLeaveFeishu();
 }
 
 async function rmLoadList() {
@@ -59,6 +60,7 @@ function rmRender() {
   if (!bar) return;
   if (RM.tab === "rooms") {
     bar.innerHTML = '<h2>👥 群聊 · 多 Agent 会话室</h2><span class="grow"></span>' +
+      '<button onclick="rmFeishuTab()">📱 飞书桥</button>' +
       '<button onclick="openRoomModal()">＋ 新建群聊</button>' +
       '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
     inp.innerHTML = "";
@@ -66,6 +68,7 @@ function rmRender() {
     body.innerHTML = rmHallHtml();
     return;
   }
+  if (RM.tab === "feishu") { rmRenderFeishu(); return; }
   // 房间视图
   const room = RM.cur && RM.cur.room;
   if (!room) return rmLoadList();
@@ -77,6 +80,8 @@ function rmRender() {
     '<span class="rcwd" title="' + escAttr(room.cwd) + '">' + esc(room.cwd) + '</span>' +
     '<span class="grow"></span>' +
     '<span id="rmstatus"></span>' +
+    '<button onclick="rmBindFeishu(\'' + room.id + '\')" title="绑定/查看飞书会话">' +
+    (room.feishuChatId ? '📱 已接飞书' : '📱 接飞书') + '</button>' +
     '<button onclick="rmStop()" title="终止当前成员并清空队列">■ 停止</button>' +
     '<button onclick="rmDeleteRoom()">🗑 删房</button>' +
     '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
@@ -462,3 +467,162 @@ document.addEventListener("keydown", (e) => {
   if ($("#roommodal").classList.contains("show")) { closeRoomModal(); e.stopPropagation(); return; }
   if (document.documentElement.classList.contains("room-open")) { rmClose(); e.stopPropagation(); }
 }, true);
+
+// ================= 飞书桥 =================
+// 群聊 ↔ 飞书会话：一个飞书群/私聊绑定一个 OpenSession 房间。
+// 连接用官方 SDK 长连接（本机无需公网回调），在飞书群里对机器人
+// 发「配对 <房间id>」完成绑定；房间里的 agent 回答自动发回该群。
+
+const FS = { cfg: null, st: null, timer: null };
+
+function rmFeishuTab() {
+  RM.tab = "feishu";
+  rmRenderFeishu();
+  fsPoll();
+}
+
+function rmLeaveFeishu() {
+  if (FS.timer) { clearInterval(FS.timer); FS.timer = null; }
+}
+
+async function rmRenderFeishu() {
+  const bar = $("#roombar"), body = $("#roombody"), inp = $("#roominput");
+  bar.innerHTML = '<button onclick="rmBackHall()" title="返回房间列表">←</button>' +
+    '<h2>📱 飞书桥</h2><span class="grow"></span>' +
+    '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
+  inp.innerHTML = ""; inp.className = "";
+  body.innerHTML = '<div class="rmempty">加载中…</div>';
+  try {
+    if (!FS.cfg) FS.cfg = await rmFetch("/api/feishu/config");
+    FS.st = await rmFetch("/api/feishu/status");
+  } catch (e) {
+    body.innerHTML = '<div class="rmempty">加载失败：' + esc(e.message) + '</div>';
+    return;
+  }
+  body.innerHTML = fsPanelHtml();
+}
+
+function fsBadge() {
+  const s = FS.st && FS.st.status;
+  const map = { open: ["● 已连接", "#4caf7d"], connecting: ["○ 连接中", "#d8a13c"],
+    reconnecting: ["○ 重连中", "#d8a13c"], error: ["✕ 出错", "#e05b5b"], off: ["— 未连接", "#777"] };
+  const [txt, color] = map[s] || map.off;
+  return '<span style="color:' + color + '">' + txt + '</span>' +
+    (s === "error" && FS.st.lastError ? ' <span class="fserr">' + esc(FS.st.lastError) + '</span>' : "");
+}
+
+function fsPanelHtml() {
+  const c = FS.cfg || {};
+  const bindings = (FS.st && FS.st.bindings) || [];
+  return '<div class="fsp">' +
+    '<div class="fscard"><h4>连接状态</h4><div class="fsstatus">' + fsBadge() + '</div>' +
+    '<div class="fshrow">' +
+    '<button class="primary" onclick="fsStart()">启动连接</button>' +
+    '<button onclick="fsStop()">断开</button></div>' +
+    '<div class="fsnote">连接方式：飞书官方长连接，本机无需公网地址。' +
+    '启动后在飞书群里 @机器人 发「配对 &lt;房间id&gt;」即可接入群聊。</div></div>' +
+
+    '<div class="fscard"><h4>应用凭据（飞书开放平台 · 企业自建应用）</h4>' +
+    '<div class="rrow"><label>App ID</label><input id="fs-appid" placeholder="cli_xxxxxxxx" value="' + escAttr(c.appId || "") + '"></div>' +
+    '<div class="rrow"><label>App Secret</label><input id="fs-secret" type="password" placeholder="' +
+    (c.hasSecret ? escAttr(c.secretMask) + '（留空不改）' : "粘贴 App Secret") + '"></div>' +
+    '<div class="fshrow"><button onclick="fsSave()">保存凭据</button></div>' +
+    '<div class="fsnote">应用需开通「机器人」能力，订阅事件 im.message.receive_v1，' +
+    '权限勾选 im:message（读取+发送）。改动凭据后需断开重连生效。</div></div>' +
+
+    '<div class="fscard"><h4>已绑定的会话</h4>' +
+    (bindings.length ? bindings.map((b) =>
+      '<div class="fsbind"><span>' + esc(b.roomTitle) + '</span>' +
+      '<code title="' + escAttr(b.chatId) + '">' + esc(b.chatId) + '</code>' +
+      '<button onclick="fsUnbind(\'' + b.roomId + '\')">解绑</button></div>').join("")
+      : '<div class="fsnote">还没有绑定。在飞书群里对机器人发：配对 &lt;房间id&gt;</div>') +
+    '</div></div>';
+}
+
+async function fsSave() {
+  const body = { appId: $("#fs-appid").value.trim() };
+  const sec = $("#fs-secret").value.trim();
+  if (sec) body.appSecret = sec;
+  try {
+    FS.cfg = await rmFetch("/api/feishu/config", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    $("#fs-secret").value = "";
+    toast("凭据已保存");
+    $("#roombody").innerHTML = fsPanelHtml();
+  } catch (e) { toast("保存失败: " + e.message); }
+}
+
+async function fsStart() {
+  try {
+    toast("正在连接飞书…");
+    await rmFetch("/api/feishu/start", { method: "POST" });
+    FS.st = await rmFetch("/api/feishu/status");
+    $("#roombody").innerHTML = fsPanelHtml();
+  } catch (e) { toast("启动失败: " + e.message); }
+}
+
+async function fsStop() {
+  try {
+    await rmFetch("/api/feishu/stop", { method: "POST" });
+    FS.st = await rmFetch("/api/feishu/status");
+    $("#roombody").innerHTML = fsPanelHtml();
+  } catch (e) { toast(e.message); }
+}
+
+async function fsUnbind(roomId) {
+  try {
+    await rmFetch("/api/feishu/bind", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomId, chatId: "" }),
+    });
+    FS.st = await rmFetch("/api/feishu/status");
+    $("#roombody").innerHTML = fsPanelHtml();
+    toast("已解绑");
+  } catch (e) { toast(e.message); }
+}
+
+// 房间工具栏 📱：显示配对码（可复制）+ 手动填 chat_id + 解绑
+async function rmBindFeishu(roomId) {
+  let st = null;
+  try { st = await rmFetch("/api/feishu/status"); } catch {}
+  const cur = (RM.cur && RM.cur.room && RM.cur.room.feishuChatId) || "";
+  const msg = "把飞书群/私聊接到这个房间。\n\n" +
+    "① 推荐：在飞书里对机器人发消息「配对 " + roomId + "」\n" +
+    "② 或直接粘贴 chat_id（oc_ 开头）绑定；留空并确定 = 解绑。\n\n" +
+    (cur ? "当前已绑定：" + cur + "\n" : "") +
+    "桥连接状态：" + ((st && st.status) || "未知");
+  const v = prompt(msg, roomId);
+  if (v === null) return;
+  const t = v.trim();
+  if (t === roomId) return;                 // 没改，只是复制了配对码 → 不动
+  if (t !== "" && !t.startsWith("oc_")) {
+    return toast("chat_id 应以 oc_ 开头（留空 = 解绑，或改用飞书内「配对」指令）");
+  }
+  const chatId = t;                          // 空串 = 解绑
+  try {
+    const r = await rmFetch("/api/feishu/bind", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomId, chatId }),
+    });
+    RM.cur.room.feishuChatId = r.feishuChatId;
+    rmRender();
+    toast(chatId ? "已绑定该飞书会话" : "已解绑");
+  } catch (e) { toast(e.message); }
+}
+
+function fsPoll() {
+  rmLeaveFeishu();
+  FS.timer = setInterval(async () => {
+    if (RM.tab !== "feishu") return rmLeaveFeishu();
+    try {
+      const st = await rmFetch("/api/feishu/status");
+      const changed = FS.st && st.status !== FS.st.status;
+      FS.st = st;
+      const el = document.querySelector(".fsstatus");
+      if (el) el.innerHTML = fsBadge();
+      if (changed) $("#roombody").innerHTML = fsPanelHtml();
+    } catch {}
+  }, 4000);
+}

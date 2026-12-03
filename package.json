@@ -1,0 +1,14 @@
+{
+  "name": "opensession",
+  "version": "1.0.0",
+  "description": "**Open** + **Session**：把散落各处的 agent 会话**打开**看，再把旧会话**打开**接着聊。",
+  "main": "opensession-server.js",
+  "repository": {
+    "type": "git",
+    "url": "git@ssh.github.com:1670295969/open-agent-session.git"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.77.0"
+  }
+}
