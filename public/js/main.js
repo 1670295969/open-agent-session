@@ -50,6 +50,7 @@ function closeMainMenu() {
 function mainMenuAct(act) {
   closeMainMenu();
   if (act === "refresh") return refreshAll(document.getElementById("mmbtn"));
+  if (act === "rooms") return rmOpen();
   if (act === "gateway") return gwOpen();
   if (act === "todos") return toolsOpen("todos");
   if (act === "usage") return toolsOpen("usage");

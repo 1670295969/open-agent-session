@@ -1,0 +1,186 @@
+/* 群聊（多 Agent 会话室）：整屏覆盖，与网关/增强面板同一套遮罩约定 */
+
+#roomview {
+  position: fixed; inset: 0; background: var(--bg); z-index: 39;
+  display: none; flex-direction: column;
+}
+html.room-open #roomview { display: flex; }
+/* 与另外两个全屏视图互斥，同时藏会话浮层 */
+html.room-open #gwview, html.room-open #toolsview { display: none !important; }
+html.room-open #navfab, html.room-open #handle, html.room-open #outline { display: none !important; }
+
+#roombar {
+  display: flex; align-items: center; gap: 10px; padding: 10px 18px;
+  border-bottom: 1px solid var(--border); background: var(--panel);
+  flex-wrap: wrap; flex-shrink: 0;
+}
+#roombar h2 { font-size: 17px; color: #fff; white-space: nowrap; }
+#roombar .grow { flex: 1 1 auto; }
+#roombar button { font-size: 14px; padding: 6px 12px; }
+#roombar .rcwd {
+  font-size: 12px; color: var(--dim); font-family: var(--mono);
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rmode {
+  font-size: 11.5px; color: var(--accent); border: 1px solid var(--accent);
+  border-radius: var(--r-pill); padding: 1px 9px; flex-shrink: 0;
+}
+.rmrun { color: #e8b339; font-size: 13px; }
+.rmidle { color: var(--dim); font-size: 13px; }
+
+#roombody { flex: 1; overflow: hidden; display: flex; }
+
+/* ---- 大厅 ---- */
+.rmgrid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px; padding: 22px; overflow-y: auto; width: 100%; align-content: start;
+}
+.rmcard {
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: 14px 16px; cursor: pointer; display: flex; flex-direction: column; gap: 8px;
+}
+.rmcard:hover { border-color: var(--accent); }
+.rmctop { display: flex; align-items: center; gap: 8px; }
+.rmctop b { font-size: 15.5px; color: #fff; }
+.rmmetas { display: flex; gap: 6px; flex-wrap: wrap; }
+.rmlast { font-size: 12.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmlast i { font-style: normal; color: #6f7681; margin-left: 6px; }
+
+.rmempty {
+  width: 100%; margin: auto; text-align: center; color: var(--dim);
+  font-size: 14.5px; line-height: 2; padding: 30px;
+}
+.rmempty .em { font-size: 34px; display: block; margin-bottom: 8px; }
+
+/* ---- 房间：成员侧栏 + 时间线 ---- */
+#rmwrap { display: flex; width: 100%; min-height: 0; }
+#rmmem {
+  flex: 0 0 200px; border-right: 1px solid var(--line); background: var(--panel);
+  padding: 12px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+}
+.rmmem-h {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 13px; color: var(--dim); font-weight: 600; margin-bottom: 2px;
+}
+.rmmem-h button {
+  padding: 1px 8px; font-size: 13px; border-radius: 5px; cursor: pointer;
+  background: var(--panel2); border: 1px solid var(--border); color: var(--dim);
+}
+.rmmem-h button:hover { color: var(--accent); border-color: var(--accent); }
+.rmmem-r {
+  display: flex; align-items: center; gap: 6px; padding: 5px 7px;
+  border-radius: 8px; font-size: 13px; min-width: 0;
+}
+.rmmem-r:hover { background: var(--surf-2); }
+.rmdot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; background: hsl(var(--mh, 200), 60%, 55%); }
+.rmname { font-weight: 600; color: var(--txt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmlink { color: var(--dim); cursor: pointer; font-size: 13px; }
+.rmlink:hover { color: var(--accent); }
+.rmdel {
+  margin-left: auto; background: none; border: none; color: #6f7681;
+  cursor: pointer; font-size: 12px; padding: 0 2px;
+}
+.rmdel:hover { color: var(--danger); }
+.rmmem-tip { margin-top: auto; font-size: 11.5px; color: #6f7681; line-height: 1.7; padding-top: 12px; }
+
+#rmtl { flex: 1; overflow-y: auto; padding: 18px 22px 40px; min-width: 0; }
+
+.rmrow { display: flex; gap: 10px; margin-bottom: 16px; }
+.rmuser { flex-direction: row-reverse; }
+.rmav {
+  flex: 0 0 46px; align-self: flex-start; padding: 4px 2px; border-radius: 8px;
+  font-size: 11px; font-weight: 700; text-align: center; color: #fff;
+  background: var(--panel2); line-height: 1.3; word-break: break-all;
+}
+.rmbody { flex: 1; min-width: 0; max-width: min(860px, 100%); }
+.rmuser .rmbody { text-align: right; }
+.rmhead { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; flex-wrap: wrap; }
+.rmuser .rmhead { justify-content: flex-end; }
+.rmtime { font-size: 11px; color: #6f7681; }
+.rmtext {
+  text-align: left; background: var(--surf); border: 1px solid var(--line-soft);
+  border-radius: var(--r-md); padding: 10px 14px; font-size: 14.5px;
+}
+.rmuser .rmtext { background: var(--user-tint); border-color: var(--user-line); }
+.rmtext p { margin: 0 0 8px; } .rmtext p:last-child { margin-bottom: 0; }
+.rmstream { white-space: pre-wrap; word-break: break-word; }
+.rmthink { margin: 0 0 6px; }
+.rmthink summary { font-size: 12px; color: var(--dim); cursor: pointer; }
+.rmthink pre {
+  max-height: 220px; overflow: auto; white-space: pre-wrap; font-family: var(--mono);
+  font-size: 12px; color: var(--dim); background: var(--sunk); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; margin-top: 4px;
+}
+.rmsys { text-align: center; color: #6f7681; font-size: 12.5px; margin: 10px 0; }
+
+.rmtyping i {
+  display: inline-block; width: 4px; height: 4px; border-radius: 50%;
+  background: var(--accent); margin-left: 3px; animation: rmtyp 1s infinite;
+}
+.rmtyping i:nth-child(2) { animation-delay: .18s; }
+.rmtyping i:nth-child(3) { animation-delay: .36s; }
+@keyframes rmtyp { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+
+/* ---- 输入区 ---- */
+#roominput { display: none; border-top: 1px solid var(--border); background: var(--panel); padding: 10px 18px 14px; flex-shrink: 0; }
+#roominput.show { display: block; }
+.rmi-hint { font-size: 12px; color: #6f7681; margin-bottom: 6px; }
+.rmi-row { display: flex; gap: 10px; }
+#rm-input {
+  flex: 1; resize: vertical; min-height: 52px; font: inherit; font-size: 14.5px;
+  background: var(--sunk); color: var(--txt); border: 1px solid var(--border);
+  border-radius: var(--r-md); padding: 9px 12px; outline: none;
+}
+#rm-input:focus { border-color: var(--accent); }
+#rm-send { align-self: stretch; padding: 0 22px; }
+
+/* ---- 建房弹窗 ---- */
+#roommodal {
+  display: none; position: fixed; inset: 0; z-index: 60;
+  background: rgba(0, 0, 0, .55); align-items: center; justify-content: center;
+}
+#roommodal.show { display: flex; }
+.rbox {
+  width: min(640px, 94vw); max-height: 88vh; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: 20px 22px; display: flex; flex-direction: column; gap: 12px;
+}
+.rbox h3 { font-size: 16px; color: #fff; }
+.rrow { display: flex; align-items: center; gap: 10px; }
+.rrow > label { flex: 0 0 74px; font-size: 13px; color: var(--dim); }
+.rrow input {
+  flex: 1; background: var(--sunk); border: 1px solid var(--border); color: var(--txt);
+  border-radius: 8px; padding: 7px 10px; font-size: 14px; outline: none;
+}
+.rrow input:focus { border-color: var(--accent); }
+.rsegs { display: flex; gap: 6px; flex: 1; }
+.rsegs button {
+  flex: 1; padding: 7px 8px; font-size: 13px; cursor: pointer;
+  background: var(--panel2); border: 1px solid var(--border); color: var(--dim); border-radius: 8px;
+}
+.rsegs button.on { border-color: var(--accent); color: var(--accent); background: rgba(91, 157, 255, .08); }
+
+#rm-members { display: flex; flex-direction: column; gap: 8px; }
+.rmmrow { display: flex; gap: 8px; align-items: center; }
+.rmmrow .m-name { flex: 0 0 110px; }
+.rmmrow select {
+  flex: 0 0 96px; background: var(--sunk); border: 1px solid var(--border); color: var(--txt);
+  border-radius: 8px; padding: 7px 6px; font-size: 13px;
+}
+.rmmrow .m-persona { flex: 1; }
+.rmmrow .rmdel { margin-left: 0; font-size: 14px; }
+#rm-addm { align-self: flex-start; padding: 5px 12px; font-size: 13px; }
+.ract { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+.ract button { padding: 7px 18px; font-size: 14px; }
+
+/* 手机档：成员栏收顶，时间线全宽 */
+@media (max-width: 640px) {
+  #rmwrap { flex-direction: column; }
+  #rmmem {
+    flex: 0 0 auto; flex-direction: row; flex-wrap: wrap; gap: 4px;
+    border-right: none; border-bottom: 1px solid var(--line);
+  }
+  .rmmem-h { width: 100%; margin-bottom: 0; }
+  .rmmem-tip { display: none; }
+  .rmmem-r { padding: 3px 6px; }
+}

@@ -1,0 +1,464 @@
+/* 群聊（多 Agent 会话室）前端：房间列表 → 进入房间 → SSE 时间线 */
+"use strict";
+
+const RM = {
+  list: [],          // /api/rooms 摘要
+  cur: null,         // 当前房间全量 { room, queue, running }
+  es: null,          // EventSource
+  live: {},          // mid -> { bubble, nameEl, text, think, thinkEl }（流式中的 DOM 引用）
+  tab: "rooms",      // 视图内页：rooms 大厅 | chat 房间
+  busy: false,       // 队列非空或 running
+};
+
+// 成员名字配色的色相表：按 mid 稳定散列，同房不同人颜色不同
+const RM_HUES = [190, 28, 96, 320, 210, 58, 262, 152];
+function rmHue(mid) {
+  let h = 0;
+  for (const c of String(mid)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return RM_HUES[h % RM_HUES.length];
+}
+
+function rmFetch(url, opts) {
+  return fetch(url, opts).then(async (r) => {
+    let d = null;
+    try { d = await r.json(); } catch {}
+    if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+    return d;
+  });
+}
+
+function rmOpen() {
+  document.documentElement.classList.add("room-open");
+  document.documentElement.classList.remove("gw-open", "tools-open");
+  rmLoadList();
+}
+
+function rmClose() {
+  document.documentElement.classList.remove("room-open");
+  rmLeave();
+}
+
+function rmLeave() {
+  if (RM.es) { RM.es.close(); RM.es = null; }
+  RM.cur = null;
+  RM.live = {};
+}
+
+async function rmLoadList() {
+  RM.tab = "rooms";
+  rmLeave();   // 回大厅即断开房间事件流
+  try { RM.list = await rmFetch("/api/rooms"); }
+  catch (e) { toast("房间列表加载失败: " + e.message); RM.list = []; }
+  rmRender();
+}
+
+// ---- 渲染：大厅 ----
+
+function rmRender() {
+  const bar = $("#roombar"), body = $("#roombody"), inp = $("#roominput");
+  if (!bar) return;
+  if (RM.tab === "rooms") {
+    bar.innerHTML = '<h2>👥 群聊 · 多 Agent 会话室</h2><span class="grow"></span>' +
+      '<button onclick="openRoomModal()">＋ 新建群聊</button>' +
+      '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
+    inp.innerHTML = "";
+    inp.className = "";
+    body.innerHTML = rmHallHtml();
+    return;
+  }
+  // 房间视图
+  const room = RM.cur && RM.cur.room;
+  if (!room) return rmLoadList();
+  const mode = room.mode === "mention" ? "点名" : "广播";
+  bar.innerHTML =
+    '<button onclick="rmBackHall()" title="返回房间列表">←</button>' +
+    '<h2>' + esc(room.title) + '</h2>' +
+    '<span class="rmode">' + mode + '</span>' +
+    '<span class="rcwd" title="' + escAttr(room.cwd) + '">' + esc(room.cwd) + '</span>' +
+    '<span class="grow"></span>' +
+    '<span id="rmstatus"></span>' +
+    '<button onclick="rmStop()" title="终止当前成员并清空队列">■ 停止</button>' +
+    '<button onclick="rmDeleteRoom()">🗑 删房</button>' +
+    '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
+  rmRenderMembers();
+  inp.innerHTML = rmInputHtml(room);
+  inp.className = "show";
+  rmRenderMsgs();
+  rmStatus();
+  rmConnect();
+}
+
+function rmHallHtml() {
+  if (!RM.list.length) {
+    return '<div class="rmempty"><span class="em">👥</span>还没有群聊房间。<br>' +
+      '一个房间里可同时召集多个 agent（claude / codex / pi / dsh），' +
+      '你发一条消息，它们按顺序看到时间线并依次作答。<br><br>' +
+      '<button class="primary" onclick="openRoomModal()">＋ 建第一个群聊</button></div>';
+  }
+  return '<div class="rmgrid">' + RM.list.map((r) => {
+    const last = r.lastMsg ? esc(r.lastMsg.text) + ' <i>' + fmtTime(r.lastMsg.ts) + '</i>' : '（还没有消息）';
+    return '<div class="rmcard" onclick="rmEnter(\'' + r.id + '\')">' +
+      '<div class="rmctop"><b>' + esc(r.title) + '</b>' +
+      '<span class="rmode">' + (r.mode === "mention" ? "点名" : "广播") + '</span></div>' +
+      '<div class="rmmetas">' + r.members.map((m) =>
+        '<span class="badge b-' + esc(m.tool) + '">' + esc(m.name) + '</span>').join(" ") + '</div>' +
+      '<div class="rmlast">' + last + '</div>' +
+      '</div>';
+  }).join("") + '</div>';
+}
+
+function rmBackHall() { rmLoadList(); }
+
+// ---- 渲染：房间 ----
+
+function rmRenderMembers() {
+  const room = RM.cur.room;
+  const body = $("#roombody");
+  let side = document.getElementById("rmmem");
+  if (!side) {
+    body.innerHTML = '<div id="rmwrap"><div id="rmmem"></div><div id="rmtl"></div></div>';
+    side = document.getElementById("rmmem");
+  }
+  side.innerHTML = '<div class="rmmem-h">成员 <button onclick="rmAddMemberPrompt()" title="加成员">＋</button></div>' +
+    room.members.map((m) => {
+      const bound = m.session && (m.session.id || m.session.file);
+      return '<div class="rmmem-r" style="--mh:' + rmHue(m.mid) + '">' +
+        '<span class="rmdot"></span><span class="rmname">' + esc(m.name) + '</span>' +
+        '<span class="badge b-' + esc(m.tool) + '">' + esc(m.tool) + '</span>' +
+        (bound ? '<a class="rmlink" onclick="rmOpenMemberSession(\'' + m.mid + '\')" title="查看它的完整会话记录">📄</a>' : '') +
+        '<button class="rmdel" onclick="rmDelMember(\'' + m.mid + '\')" title="移出成员">✕</button>' +
+        '</div>';
+    }).join("") +
+    '<div class="rmmem-tip">发言顺序 = 列表顺序；<br>@名字 可指定先答' +
+    (room.mode === "mention" ? '（点名模式：只有被@者应答）' : '') + '</div>';
+}
+
+function rmTl() { return document.getElementById("rmtl"); }
+
+function rmMsgHtml(m) {
+  const ts = m.ts ? '<span class="rmtime">' + fmtTime(m.ts) + '</span>' : '';
+  if (m.from === "sys") return '<div class="rmsys">' + esc(m.text) + '</div>';
+  if (m.from === "user") {
+    return '<div class="rmrow rmuser"><div class="rmav">主人</div>' +
+      '<div class="rmbody"><div class="rmhead">' + ts + '</div>' +
+      '<div class="rmtext">' + mdToHtml(m.text) + '</div></div></div>';
+  }
+  const hue = rmHue(m.mid);
+  const think = m.think ? '<details class="rmthink"><summary>思考 ' + m.think + ' 字</summary></details>' : '';
+  return '<div class="rmrow" data-mid="' + escAttr(m.mid) + '">' +
+    '<div class="rmav" style="background:hsl(' + hue + ',45%,32%)">' + esc(m.name) + '</div>' +
+    '<div class="rmbody"><div class="rmhead">' +
+    '<span class="rmname" style="color:hsl(' + hue + ',70%,72%)">' + esc(m.name) + '</span>' +
+    '<span class="badge b-' + esc(m.tool) + '">' + esc(m.tool) + '</span>' + ts + '</div>' +
+    think +
+    '<div class="rmtext">' + mdToHtml(m.text) + '</div></div></div>';
+}
+
+function rmRenderMsgs() {
+  const tl = rmTl();
+  if (!tl) return;
+  const msgs = RM.cur.room.msgs;
+  tl.innerHTML = msgs.map(rmMsgHtml).join("") ||
+    '<div class="rmempty">还没有消息。发第一条，成员们会依次入场。</div>';
+  tl.scrollTop = tl.scrollHeight;
+}
+
+function rmInputHtml(room) {
+  const ats = room.members.map((m) => '@' + escAttr(m.name)).join(' ');
+  return '<div class="rmi-hint">' + (ats ? '可点名：' + ats : '（房间暂无成员，先点成员栏 ＋ 添加）') + '</div>' +
+    '<div class="rmi-row">' +
+    '<textarea id="rm-input" rows="2" placeholder="发消息给房间…（Enter 发送，Shift+Enter 换行）"></textarea>' +
+    '<button class="primary" id="rm-send" onclick="rmSend()">发送</button></div>';
+}
+
+// ---- SSE ----
+
+function rmConnect() {
+  if (RM.es) { RM.es.close(); RM.es = null; }
+  const room = RM.cur.room;
+  RM.es = new EventSource("/api/room/events?id=" + room.id);
+  RM.es.onmessage = (ev) => {
+    let o;
+    try { o = JSON.parse(ev.data); } catch { return; }
+    rmEvent(o);
+  };
+  RM.es.onerror = () => { /* EventSource 自动重连；房间被删时后端连接会断，静默即可 */ };
+  const ta = $("#rm-input");
+  if (ta) {
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); rmSend(); }
+    });
+    if (!RM.busy) ta.focus();
+  }
+}
+
+function rmEvent(o) {
+  if (!RM.cur) return;
+  if (o.t === "hello") { RM.busy = !!o.running; rmStatus(); return; }
+  if (o.t === "queue") { RM.cur.queue = o.n; rmStatus(); return; }
+  if (o.t === "done") { RM.busy = false; rmStatus(); return; }
+  if (o.t === "room") {
+    RM.cur.room = o.room;
+    rmRenderMembers();
+    return;
+  }
+  if (o.t === "msg") {
+    // 定稿消息进时间线。流式中的成员气泡在 mdone 时已被就地替换，
+    // 这里若还能匹配到 live 节点（乱序兜底）就清引用。
+    const m = o.m;
+    RM.cur.room.msgs.push(m);
+    const tl = rmTl();
+    if (!tl) return;
+    if (m.from === "member") {
+      const lv = RM.live[m.mid];
+      if (lv && lv.row) {
+        // 用定稿渲染（含 mdToHtml 完整正文）替换流式节点
+        const tmp = document.createElement("div");
+        tmp.innerHTML = rmMsgHtml(m);
+        lv.row.replaceWith(tmp.firstElementChild);
+        delete RM.live[m.mid];
+      } else {
+        tl.insertAdjacentHTML("beforeend", rmMsgHtml(m));
+      }
+    } else {
+      const empty = tl.querySelector(".rmempty");
+      if (empty) empty.remove();
+      tl.insertAdjacentHTML("beforeend", rmMsgHtml(m));
+    }
+    rmScrollBottom();
+    return;
+  }
+  if (o.t === "mstart") {
+    RM.busy = true;
+    const tl = rmTl();
+    if (!tl) return;
+    const empty = tl.querySelector(".rmempty");
+    if (empty) empty.remove();
+    const hue = rmHue(o.mid);
+    tl.insertAdjacentHTML("beforeend",
+      '<div class="rmrow" data-mid="' + escAttr(o.mid) + '"><div class="rmav" style="background:hsl(' + hue + ',45%,32%)">' +
+      esc(o.name) + '</div><div class="rmbody"><div class="rmhead">' +
+      '<span class="rmname" style="color:hsl(' + hue + ',70%,72%)">' + esc(o.name) + '</span>' +
+      '<span class="badge b-' + esc(o.tool) + '">' + esc(o.tool) + '</span>' +
+      '<span class="rmtyping">思考中<i></i><i></i><i></i></span></div>' +
+      '<details class="rmthink" style="display:none"><summary>思考中…</summary><pre class="rmth-pre"></pre></details>' +
+      '<div class="rmtext rmstream"></div></div></div>');
+    const row = tl.lastElementChild;
+    RM.live[o.mid] = {
+      row,
+      text: row.querySelector(".rmstream"),
+      thinkWrap: row.querySelector(".rmthink"),
+      thinkPre: row.querySelector(".rmth-pre"),
+      typing: row.querySelector(".rmtyping"),
+      buf: "", tbuf: "",
+    };
+    rmScrollBottom();
+    rmStatus();
+    return;
+  }
+  if (o.t === "mdelta" || o.t === "mthink") {
+    const lv = RM.live[o.mid];
+    if (!lv) return;
+    if (o.t === "mdelta") {
+      lv.buf += o.s;
+      lv.text.textContent = lv.buf;
+      if (lv.typing) { lv.typing.remove(); lv.typing = null; }
+    } else {
+      lv.tbuf += o.s;
+      lv.thinkWrap.style.display = "";
+      lv.thinkPre.textContent = lv.tbuf;
+      lv.thinkWrap.scrollTop = lv.thinkWrap.scrollHeight;
+    }
+    rmScrollBottom();
+    return;
+  }
+  if (o.t === "mdone") {
+    RM.busy = !!RM.cur.queue;
+    rmStatus();
+    // 定稿替换在 msg 事件里做；这里只兜底清 live（超时/断开时 msg 可能没来）
+    const lv = RM.live[o.mid];
+    if (lv && lv.row) lv.row.remove();
+    delete RM.live[o.mid];
+    return;
+  }
+}
+
+function rmScrollBottom() {
+  const tl = rmTl();
+  if (tl) tl.scrollTop = tl.scrollHeight;
+}
+
+function rmStatus() {
+  const el = $("#rmstatus");
+  if (!el) return;
+  const q = RM.cur && RM.cur.queue || 0;
+  el.innerHTML = RM.busy
+    ? '<span class="rmrun">● 运行中' + (q > 1 ? '（排队 ' + (q - 1) + '）' : '') + '</span>'
+    : '<span class="rmidle">空闲</span>';
+}
+
+// ---- 操作 ----
+
+async function rmEnter(id) {
+  try { RM.cur = await rmFetch("/api/room?id=" + id); }
+  catch (e) { toast("进房失败: " + e.message); return; }
+  RM.tab = "chat";
+  RM.live = {};
+  rmRender();
+}
+
+async function rmSend() {
+  const ta = $("#rm-input");
+  const text = (ta && ta.value || "").trim();
+  if (!text || !RM.cur) return;
+  ta.value = "";
+  try {
+    const r = await rmFetch("/api/room/send", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: RM.cur.room.id, text }),
+    });
+    RM.cur.queue = r.queued;
+  } catch (e) { toast("发送失败: " + e.message); }
+}
+
+async function rmStop() {
+  if (!RM.cur) return;
+  try { await rmFetch("/api/room/stop", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: RM.cur.room.id }),
+  }); } catch (e) { toast(e.message); }
+}
+
+async function rmDeleteRoom() {
+  if (!RM.cur) return;
+  if (!confirm('删除房间「' + RM.cur.room.title + '」？\n聊天记录一并删除（成员各自的 agent 会话记录保留，可在左列表查看）。')) return;
+  try {
+    await rmFetch("/api/room/delete", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: RM.cur.room.id }),
+    });
+    toast("房间已删除");
+    rmLoadList();
+  } catch (e) { toast(e.message); }
+}
+
+async function rmDelMember(mid) {
+  if (!RM.cur) return;
+  try {
+    await rmFetch("/api/room/member", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: RM.cur.room.id, act: "del", mid }),
+    });
+  } catch (e) { toast(e.message); }
+}
+
+// 建房时允许直接加成员；已开的房间也复用同一表单弹层（act 不同）
+function rmAddMemberPrompt() {
+  if (!RM.cur) return;
+  const name = prompt("新成员名字：");
+  if (!name) return;
+  const tool = prompt("工具（claude / codex / pi / dsh）：", "claude");
+  if (!tool) return;
+  rmFetch("/api/room/member", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: RM.cur.room.id, act: "add", name, tool, persona: "" }),
+  }).catch((e) => toast(e.message));
+}
+
+// 成员的 agent 会话已绑定真实会话文件 → 直接在主界面打开完整记录
+async function rmOpenMemberSession(mid) {
+  const m = RM.cur && RM.cur.room.members.find((x) => x.mid === mid);
+  if (!m || !m.session || !m.session.file) return toast("该成员还没有落盘会话");
+  rmClose();
+  const s = state.sessions.find((x) => x.file === m.session.file);
+  if (s) return openSession(s);
+  // 新会话可能还不在缓存列表里 → force 刷新一次再找
+  try {
+    state.sessions = await (await fetch("/api/sessions?force=1")).json();
+    renderList();
+  } catch {}
+  const s2 = state.sessions.find((x) => x.file === m.session.file);
+  if (s2) openSession(s2);
+  else toast("列表中找不到该会话（" + m.session.file + "）");
+}
+
+// ---- 新建群聊弹窗 ----
+
+let rmMode = "broadcast";
+
+function openRoomModal() {
+  rmMode = "broadcast";
+  $("#rm-title").value = "";
+  $("#rm-cwd").value = (state.active && state.active.cwd) || "";
+  document.querySelectorAll(".rsegs button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.m === rmMode));
+  const box = $("#rm-members");
+  box.innerHTML = "";
+  addMemberRow("评审员", "claude", "");
+  addMemberRow("实现者", "codex", "");
+  $("#roommodal").classList.add("show");
+  setTimeout(() => $("#rm-title").focus(), 30);
+}
+
+function closeRoomModal() { $("#roommodal").classList.remove("show"); }
+
+function addMemberRow(name, tool, persona) {
+  const box = $("#rm-members");
+  const row = document.createElement("div");
+  row.className = "rmmrow";
+  row.innerHTML =
+    '<input class="m-name" placeholder="名字" value="' + escAttr(name || "") + '">' +
+    '<select class="m-tool">' +
+    ["claude", "codex", "pi", "dsh"].map((t) =>
+      '<option' + (t === (tool || "claude") ? " selected" : "") + '>' + t + '</option>').join("") +
+    '</select>' +
+    '<input class="m-persona" placeholder="人设/分工（可选）" value="' + escAttr(persona || "") + '">' +
+    '<button class="rmdel" title="移除">&#10005;</button>';
+  row.querySelector(".rmdel").addEventListener("click", () => {
+    if (box.children.length > 1) row.remove();
+    else toast("至少保留一个成员");
+  });
+  box.appendChild(row);
+}
+
+document.addEventListener("click", (e) => {
+  const seg = e.target.closest(".rsegs button");
+  if (seg) {
+    rmMode = seg.dataset.m;
+    document.querySelectorAll(".rsegs button").forEach((b) => b.classList.toggle("on", b === seg));
+  }
+});
+
+async function submitRoom() {
+  const members = Array.from(document.querySelectorAll("#rm-members .rmmrow")).map((r) => ({
+    name: r.querySelector(".m-name").value.trim(),
+    tool: r.querySelector(".m-tool").value,
+    persona: r.querySelector(".m-persona").value.trim(),
+  }));
+  if (members.some((m) => !m.name)) return toast("每个成员都要有名字");
+  let room;
+  try {
+    room = await rmFetch("/api/room/create", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: $("#rm-title").value.trim(), mode: rmMode,
+        cwd: $("#rm-cwd").value.trim(), members,
+      }),
+    });
+  } catch (e) { return toast("创建失败: " + e.message); }
+  closeRoomModal();
+  rmLoadList2(room.id);
+}
+
+async function rmLoadList2(enterId) {
+  try { RM.list = await rmFetch("/api/rooms"); } catch {}
+  if (enterId) return rmEnter(enterId);
+  rmRender();
+}
+
+// ---- Esc 关闭（capture 层，链：弹窗 → 房间视图 → 不拦截交给下层） ----
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if ($("#roommodal").classList.contains("show")) { closeRoomModal(); e.stopPropagation(); return; }
+  if (document.documentElement.classList.contains("room-open")) { rmClose(); e.stopPropagation(); }
+}, true);

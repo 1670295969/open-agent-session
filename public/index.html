@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/gateway.css">
 <link rel="stylesheet" href="/tools.css">
+<link rel="stylesheet" href="/room.css">
 <script>
 // 注册 service worker，让 Chrome 认为本页可安装成独立 Web App。
 // 注册失败不影响功能（页面本来就不依赖 SW），静默忽略即可。
@@ -31,8 +32,9 @@ if ("serviceWorker" in navigator) {
         <span class="mmwrap" id="mmwrap">
           <button class="iconbtn" id="mmbtn" onclick="mainMenu(event)" aria-haspopup="true" aria-expanded="false" title="菜单：刷新 / 网关 / 增强面板 / 侧栏">☰</button>
           <div id="mainmenu" role="menu">
-            <button onclick="mainMenuAct('refresh')">↻ 刷新会话列表</button>
-            <button onclick="mainMenuAct('gateway')">🔀 网关（供应商 / 模型寻址）</button>
+          <button onclick="mainMenuAct('refresh')">↻ 刷新会话列表</button>
+          <button onclick="mainMenuAct('rooms')">👥 群聊（多 Agent 会话室）</button>
+          <button onclick="mainMenuAct('gateway')">🔀 网关（供应商 / 模型寻址）</button>
             <div class="mm-sep"></div>
             <button onclick="mainMenuAct('todos')">🧰 增强面板 · 待办</button>
             <button onclick="mainMenuAct('usage')">📊 增强面板 · Token 用量</button>
@@ -122,6 +124,34 @@ if ("serviceWorker" in navigator) {
 <!-- 增强面板视图（待办/用量/Worktree）：与 #gwview 同级，整屏覆盖 #main -->
 <div id="toolsview"></div>
 
+<!-- 群聊视图（多 Agent 会话室）：同级整屏覆盖 -->
+<div id="roomview">
+  <div id="roombar"></div>
+  <div id="roombody"></div>
+  <div id="roominput"></div>
+</div>
+
+<!-- 建群弹窗：挂 body，独立于 roomview 重绘 -->
+<div id="roommodal" onclick="if(event.target===this)closeRoomModal()">
+  <div class="rbox">
+    <h3>👥 新建群聊</h3>
+    <div class="rrow"><label>房间名</label><input id="rm-title" placeholder="例如：方案评审组"></div>
+    <div class="rrow"><label>模式</label>
+      <div class="rsegs">
+        <button data-m="broadcast" class="on">广播 · 全员依次应答</button>
+        <button data-m="mention">点名 · 仅 @ 到的成员应答</button>
+      </div>
+    </div>
+    <div class="rrow"><label>工作目录</label><input id="rm-cwd" placeholder="~（各 agent 进程的工作目录）"></div>
+    <div id="rm-members"></div>
+    <button id="rm-addm" onclick="addMemberRow()">＋ 加成员</button>
+    <div class="ract">
+      <button onclick="closeRoomModal()">取消</button>
+      <button class="primary" onclick="submitRoom()">创建</button>
+    </div>
+  </div>
+</div>
+
 <!-- 会话移交弹窗：从任意会话「⋯ → 移交给其他 Agent」打开 -->
 <div id="handoffmodal" onclick="if(event.target===this)closeHandoff()"></div>
 
@@ -186,6 +216,7 @@ if ("serviceWorker" in navigator) {
 <script src="/js/newmodal.js"></script>
 <script src="/js/gateway.js"></script>
 <script src="/js/tools.js"></script>
+<script src="/js/roomchat.js"></script>
 <script src="/js/main.js"></script>
 </body>
 </html>
