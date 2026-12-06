@@ -12,9 +12,11 @@
 //   lib/embed/              页面内恢复（SSE + 各工具适配器）
 //   lib/models.js           模型 / 思考强度目录
 //   lib/exporter.js         Markdown 导出
-//   lib/router.js           HTTP 路由
+//   lib/router.js           HTTP 路由总入口（只做前缀→域分发）
+//   lib/api/                路由域模块：sessions / run / worktree / rooms / misc / helpers
 //   lib/static.js           静态资源服务
 //   public/                 前端（index.html / app.css / js/*）
+//   public/js/toolsdef.js   前端工具清单与显示名单一来源
 const http = require("http");
 const { PORT } = require("./lib/config");
 const { handle } = require("./lib/router");

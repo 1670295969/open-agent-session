@@ -196,7 +196,7 @@ function applyUrlPrefs() {
   try { p = new URLSearchParams(location.search); } catch { return; }
   const tool = p.get("tool");
   const q = p.get("q");
-  if (tool && ["codex", "claude", "pi", "dsh", "hermes"].includes(tool)) {
+  if (tool && ALL_TOOLS.includes(tool)) {
     state.typeFilter = tool;
     document.querySelectorAll(".tchip[data-t]").forEach((x) => x.classList.remove("on"));
     const chip = document.querySelector('.tchip[data-t="' + tool + '"]');

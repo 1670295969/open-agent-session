@@ -9,8 +9,8 @@ const NEW_SESSION_CMDS = {
   hermes: "hermes",
 };
 
-// 页面内创建支持的工具（hermes 只读，只能开终端）
-const INPAGE_TOOLS = ["codex", "claude", "pi", "dsh"];
+// 页面内创建支持的工具（hermes 只读，只能开终端）——清单单一来源见 toolsdef.js
+const INPAGE_TOOLS = EMBED_TOOLS;
 
 /* 工作目录的绝对路径提示。
    服务端会把 `~` / 相对路径 / 尾斜杠归一化成绝对路径（lib/cwd.js），

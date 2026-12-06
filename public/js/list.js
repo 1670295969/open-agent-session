@@ -1,7 +1,7 @@
 /* 左侧会话列表：筛选、统一分页、分组渲染 */
 "use strict";
 
-const TOOL_LABELS = { codex: "Codex", claude: "Claude", pi: "Pi", dsh: "DeepSeek", hermes: "Hermes" };
+// TOOL_LABELS / EMBED_TOOLS 来自 toolsdef.js（单一来源）
 
 function filteredSessions() {
   let set = state.sessions;
@@ -133,7 +133,7 @@ function renderList() {
     // 「全部」视图：页内按工具分组，分页统一由底部全类分页器控制。
     // 组头整行删掉——工具计数在筛选 chip 上已有，重复一行纯占空间；
     // 保留 .ggroup 左侧细引导线做视觉分组，组间用间距分隔即可。
-    for (const tool of ["codex", "claude", "pi", "dsh", "hermes"]) {
+    for (const tool of ALL_TOOLS) {
       const items = pageItems.filter((s) => s.tool === tool);
       if (!items.length) continue;
       const g = document.createElement("div");
@@ -312,11 +312,11 @@ function updateStats() {
   // 「每工具多少个」和「按工具筛选」是同一件事，合并后省两行头部）。
   // 「全部」chip 显示总数；某工具为 0 → chip 置灰（.zero）但仍可点（点了
   // 就是空列表 + 「无匹配会话」，比禁用更好解释，也不会让人怀疑筛选坏了）。
-  const c = { codex: 0, claude: 0, pi: 0, dsh: 0, hermes: 0 };
+  const c = Object.fromEntries(ALL_TOOLS.map((t) => [t, 0]));
   for (const s of state.sessions) c[s.tool] = (c[s.tool] || 0) + 1;
   const all = document.querySelector('#typebar .tchip[data-t="all"] b');
   if (all) all.textContent = state.sessions.length;
-  for (const t of ["codex", "claude", "pi", "dsh", "hermes"]) {
+  for (const t of ALL_TOOLS) {
     const chip = document.querySelector('#typebar .tchip[data-t="' + t + '"]');
     if (!chip) continue;
     const b = chip.querySelector("b");
