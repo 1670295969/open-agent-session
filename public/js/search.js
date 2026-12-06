@@ -108,7 +108,7 @@ function searchItemEl(r) {
       '<span class="stxt">' + esc(r.title || "(无标题)") + '</span>' +
       '<span class="scount">' + r.count + ' 处</span>' +
     '</div>' +
-    '<div class="smeta">' + esc(fmtTime(r.mtime)) +
+    '<div class="smeta"><span title="' + esc(fmtTime(r.mtime)) + '">' + esc(fmtRelTime(r.mtime)) + '</span>' +
       ' · ' + esc(shortCwd(r.cwd || "")) + '</div>';
 
   const hits = r.hits.map((h, k) =>
@@ -194,7 +194,7 @@ function renderSearchResults() {
     // 首次搜索要解析全部会话文件（实测 161 个会话、正文约 7MB，冷启动 2–4s，
     // 之后走缓存 10–20ms）。不给说明的话，用户只会看到一个静止的「搜索中…」，
     // 以为卡死了 —— 这里把「首次会慢、之后会快」直接讲清楚。
-    list.innerHTML = '<div class="sstatus">搜索中…' +
+    list.innerHTML = '<div class="sstatus"><span class="footspin"></span>搜索中…' +
       '<br><span class="dim">首次搜索需要解析全部会话文件（约 2–4 秒），' +
       '之后同样的关键词会走缓存，几十毫秒内返回。</span></div>';
     renderListPager(1, 0);
@@ -216,8 +216,13 @@ function renderSearchResults() {
   const totalPages = Math.max(1, Math.ceil(rows.length / LIST_PAGE_SIZE));
   if (state.listPage >= totalPages) state.listPage = totalPages - 1;
   if (state.listPage < 0) state.listPage = 0;
+  // 手机档沿用统一列表的「上滑加载更多」：预铺页 + 底部哨兵；桌面仍是翻页条。
+  const infinite = isPhone();
+  const endPage = infinite
+    ? Math.min(totalPages - 1, state.listPage + state.prefPages - 1)
+    : state.listPage;
   const pageItems = rows.slice(state.listPage * LIST_PAGE_SIZE,
-    (state.listPage + 1) * LIST_PAGE_SIZE);
+    (endPage + 1) * LIST_PAGE_SIZE);
   for (const r of pageItems) list.appendChild(searchItemEl(r));
 
   const summary = document.createElement("div");
@@ -226,7 +231,8 @@ function renderSearchResults() {
     res.took + "ms" + (res.truncated ? " · 结果已截断" : "");
   list.insertBefore(summary, list.firstChild);
 
-  renderListPager(totalPages, rows.length);
+  if (infinite) renderListFoot(totalPages, rows.length);
+  else renderListPager(totalPages, rows.length);
 }
 
 function bindSearchMode() {

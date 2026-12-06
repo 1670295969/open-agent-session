@@ -81,7 +81,7 @@ function palRender() {
       '<span class="badge b-' + esc(s.tool) + '">' + esc(TOOL_LABELS[s.tool] || s.tool) + '</span>' +
       '<span class="palt">' + esc(s.title) + '</span>' +
       '<span class="palcwd">' + esc(shortCwd(s.cwd || "")) + '</span>' +
-      '<span class="paltime">' + fmtTime(s.mtime) + '</span>' +
+      '<span class="paltime" title="' + esc(fmtTime(s.mtime)) + '">' + fmtRelTime(s.mtime) + '</span>' +
     '</div>').join("");
   const cur = lv.querySelector(".palitem.sel");
   if (cur) cur.scrollIntoView({ block: "nearest" });

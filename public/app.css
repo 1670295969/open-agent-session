@@ -111,49 +111,38 @@ html.side-collapsed #bar { padding-left: 108px; }
   background: var(--accent); border-color: var(--accent);
   color: #12161d; font-weight: 600;
 }
-#statsrow {
-  display: flex; align-items: center; gap: 8px; padding: 4px 16px 7px;
-}
-/* 筛选区外壳：桌面端用 display:contents 让三个子块（statsrow / typebar / timebar）
-   直接作为 #side 的 flex 项参与排布 —— 加这层等于没加，布局与改前逐像素一致。
-   只有手机横屏那种矮屏幕才会把外壳变成可滚动盒子（见文末 max-height:480px 段），
-   否则「统计三行 + 两行 chip」会把 #list 压到 0 高，列表整片消失（640×360 实测）。 */
-#filters { display: contents; }
-/* 手机档的「筛选」折叠开关。桌面端恒隐藏（display:none），
-   所以 #statsrow 的 flex 排版和以前一模一样，一个像素都不动。 */
 #fbtn { display: none; }
-/* 计数用**三列网格**而不是 flex-wrap。
-   原因：五个工具名长度差很多（Pi 短、DeepSeek 长），flex-wrap 在 400px 侧栏里
-   会把最后一个（Hermes）单独挤到第二行，看起来像排版出错。
-   固定三列后必然是 3+2 两行对齐，宽度变化也不会出现「落单一项」。 */
-#stats {
-  flex: 1; min-width: 0; font-size: 11.5px; color: var(--dim);
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1px 8px; line-height: 1.5;
-}
-#stats .st {
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-#stats .st b { color: #aab2be; font-weight: 600; font-variant-numeric: tabular-nums; }
-
-/* 工具筛选：同样三列网格，六个 chip 天然排成 3+2，整整齐齐 */
+/* 筛选区外壳：桌面端用 display:contents 让子块（typebar）
+   直接作为 #side 的 flex 项参与排布 —— 加这层等于没加。
+   只有手机横屏那种矮屏幕才会把外壳变成可滚动盒子（见文末 max-height:480px 段），
+   否则 chip 行会把 #list 压到 0 高，列表整片消失（640×360 实测）。 */
+#filters { display: contents; }
+/* 工具 + 计数 + 时间合并为一行 chip（2026-12-05 产品优化）。
+   原来「统计网格（2 行）+ 工具 chip（2 行）+ 时间 chip（1 行）」共 5 行
+   做的其实是同一件事——缩小列表。现在每个工具 chip 自带数量，时间 chip
+   用一条竖线隔开跟在后面；计数为 0 的工具由 JS 置灰禁用。 */
 #typebar {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px; padding: 0 16px 8px;
+  gap: 5px 6px; padding: 2px 16px 9px;
 }
 #typebar .tchip { text-align: center; }
-/* 时间筛选：比工具筛选低一级（字号更小、内边距更紧），避免两组 chip 抢注意力。
-   用 flex（不是 grid）：这里 4 个 chip 长度接近，一行放得下，不需要网格对齐。 */
-#timebar {
-  display: flex; gap: 6px; padding: 0 16px 9px; flex-wrap: wrap;
-  align-items: center;
+/* 时间组独立占满一行（grid 跨列），与工具 chip 的 3+2 网格对齐 */
+.tgroup { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 5px 6px; }
+#typebar .tchip b {
+  margin-left: 4px; font-weight: 600; font-size: .85em;
+  font-variant-numeric: tabular-nums; opacity: .72;
 }
-#timebar .tlabel {
-  font-size: 11.5px; color: #6f7681; margin-right: 1px; user-select: none;
-  flex-shrink: 0;
+#typebar .tchip.on b { opacity: .85; }
+/* 工具组与时间组之间的竖线分隔 */
+.tsep {
+  width: 1px; height: 14px; background: var(--border);
+  margin-right: 1px; flex-shrink: 0;
 }
-#timebar .tchip { padding: 2px 10px; font-size: 11.5px; border-radius: 11px; }
-#timebar .tchip.on { background: #4a5568; color: #fff; border-color: transparent; }
+/* 时间 chip：视觉低一级（字号更小、内边距更紧），不与工具 chip 抢注意力 */
+.tchip.time { padding: 2px 8px; font-size: 11.5px; border-radius: 11px; }
+.tchip.time.on { background: #4a5568; color: #fff; border-color: transparent; }
+.tchip.zero { opacity: .4; cursor: default; }
+.tchip.zero:hover { border-color: var(--border); }
 .tchip {
   padding: 3px 11px; border-radius: 14px; border: 1px solid var(--border);
   background: var(--panel2); color: var(--dim); cursor: pointer; font-size: 12.5px;
@@ -239,24 +228,20 @@ html.side-collapsed #bar { padding-left: 108px; }
 /* 空会话标记：只有元数据没有正文 */
 .badge.empty { background: transparent; border: 1px dashed #6b6f77; color: var(--dim); font-weight: 500; }
 
-/* 分组头按 Antumi conversation-group-title：12px 小字 muted，不铺底色不画线，
-   吸顶时用不透明 bg 遮住滚过的行即可 */
-.ghead {
-  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px;
-  padding: 10px 12px 4px; background: var(--panel);
-  font-size: 12px; font-weight: 600; color: var(--dim);
-}
-.ghead .gcount { font-size: 11.5px; font-weight: 400; color: #6f757c; }
-
-/* 分组引导线（Antumi 树形分组）：组头下方一条 1px 细线把该组各行串起来，
-   只给「左轨」不画框，浅到几乎看不见，扫读时能感知归属 */
+/* 分组引导线：组头已删（计数在筛选 chip 上有，纯占空间），
+   左轨改用工具色描边承担归属识别，组间用间距分隔 */
 .ggroup {
   position: relative;
   padding-left: 13px;
-  border-left: 1px solid var(--line-soft);
+  border-left: 2px solid var(--line-soft);
   margin-left: 6px;
 }
-.ggroup > .ghead { padding-left: 0; }
+.ggroup + .ggroup { margin-top: 14px; }
+.ggroup.gg-codex  { border-left-color: #a86b00; }
+.ggroup.gg-claude { border-left-color: #7c4dbd; }
+.ggroup.gg-pi     { border-left-color: #2b8a6e; }
+.ggroup.gg-dsh    { border-left-color: #4a5bd6; }
+.ggroup.gg-hermes { border-left-color: #b8543f; }
 
 /* hover 会话预览卡（Antumi task-row hover peek）：挂 body、fixed 定位。
    发丝边 + 面板底，不用阴影堆层次；宽度贴合侧栏与正文之间的空间 */
@@ -1305,8 +1290,6 @@ button.danger:disabled { opacity: .55; cursor: default; }
   #head h1 .iconbtn { padding: 4px 7px; }
   #head h1 #newbtn { padding: 4px 8px; }
   #searchrow #search { font-size: 13px; }
-  /* 三个 chip 一行放不下，降到两列更稳 */
-  #stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   #bar { padding: 10px 14px; gap: 7px; }
   #bar button { padding: 5px 10px; font-size: 12.5px; }
@@ -1402,49 +1385,36 @@ button.danger:disabled { opacity: .55; cursor: default; }
   body { height: 100dvh; }
 
   /* ---------- 筛选区折叠 ----------
-     统计三行 + 工具 chip + 时间 chip 在 390px 上要吃掉近 200px，
-     列表只剩两三条可见。默认全收，只留一颗「筛选 · 当前条件」按钮。
-     收起时收起哪些：统计行里的计数、工具 chip、时间 chip 三块一起藏；
-     展开后照旧（统计两列 + 六宫格 chip），和桌面长的完全一样。 */
-  #statsrow { padding: 4px 12px 6px; gap: 7px; }
-  /* 展开时按钮独占一行、计数与「多选」排到下一行。
-     不这么做的话 fbtn(flex:1) 会把统计挤到只剩 120px，
-     「DeepSeek 21」在网格里被 ellipsis 成「DeepSee…」，等于白展开。
-     收起时按钮单独一行本来就够宽，不需要换行。 */
-  html.f-open #statsrow { flex-wrap: wrap; }
-  html.f-open #fbtn { flex: 1 0 100%; }
+     合并后只剩一行 chip（工具+计数+时间），但 390px 上仍占约 2 行高度。
+     默认收起，只留搜索行里的「⚙筛选」按钮；展开后 chip 行出现在搜索行下方。
+     fbtn 常驻 #searchrow（桌面档 display:none），不再需要 JS 挪 DOM。 */
   #fbtn {
-    display: inline-flex; align-items: center; gap: 5px;
-    flex: 1; min-width: 0; justify-content: flex-start;
-    /* 8px 纵向内边距 → 约 37px 高。原 5px 只有 31px，触屏上偏矮不好点 */
-    padding: 8px 11px; font-size: 12.5px; border-radius: 12px;
+    display: inline-flex; align-items: center; gap: 4px;
+    flex: 0 0 auto; padding: 0 9px;
+    font-size: 12.5px; border-radius: 12px;
     background: var(--panel2); color: var(--dim);
     white-space: nowrap; overflow: hidden;
   }
+  /* 搜索行里空间紧：「筛选」二字藏掉，只留 ⚙ + 摘要 + ▾ */
+  #fbtn > span:nth-child(2) { display: none; }
   #fbtn .fbt-ico { font-size: 12px; opacity: .85; }
-  /* 摘要吃掉剩余宽度并省略：条件是长串（如「Claude · 今天」）时不把箭头挤掉 */
   #fbtn .fbt-sum {
-    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    flex: 0 1 auto; min-width: 0; max-width: 72px;
+    overflow: hidden; text-overflow: ellipsis;
     color: #c3cbd7; font-weight: 550;
   }
   #fbtn .fbt-arrow { flex-shrink: 0; font-size: 10px; transition: transform .16s; }
-  /* 有非默认筛选时按钮本身高亮，收起状态也能一眼看出「列表被筛过」 */
   #fbtn.on { color: var(--accent); border-color: var(--accent); }
   #fbtn.on .fbt-ico { color: var(--accent); opacity: 1; }
   html.f-open #fbtn .fbt-arrow { transform: rotate(180deg); }
 
-  /* 收起态：三块内容全藏，只停 #fbtn 一行。
-     用 <html>.f-open 而不是 :has()，Safari 15 以下 :has() 不支持。 */
-  html:not(.f-open) #stats,
-  html:not(.f-open) #typebar,
-  html:not(.f-open) #timebar { display: none; }
+  /* 收起态：整行 chip 藏掉（用 <html>.f-open 而非 :has()，兼容 Safari<15）。 */
+  html:not(.f-open) #typebar { display: none; }
 
-  /* 展开态：chip 行左右收紧一点，跟筛选按钮对齐（都在 12px） */
-  #typebar { padding: 0 12px 8px; gap: 5px; }
-  #timebar { padding: 0 12px 9px; }
-  /* 手指点击区：原 3px/11px 在手机上太薄，容易点空 */
-  #typebar .tchip { padding: 7px 8px; font-size: 12.5px; }
-  #timebar .tchip { padding: 5px 12px; font-size: 12px; }
+  /* 展开态：chip 行左右收紧到 12px，触屏点击区加大 */
+  #typebar { padding: 2px 12px 9px; gap: 5px 6px; }
+  #typebar .tchip { padding: 6px 9px; font-size: 12.5px; }
+  #typebar .tchip.time { padding: 6px 11px; font-size: 12px; }
 }
 
 /* 手机上「返回列表」按钮：只有手机档且已选中会话时出现 */
@@ -1473,8 +1443,7 @@ button.danger:disabled { opacity: .55; cursor: default; }
     -webkit-overflow-scrolling: touch;
     border-bottom: 1px solid var(--border);
   }
-  /* 内部已经滚了，就不要再让 statsrow 换行占两行 —— 省下的正是列表高度 */
-  html.f-open #statsrow { flex-wrap: nowrap; }
+  /* 内部已经滚了，chip 行不再需要额外换行 —— 省下的正是列表高度 */
   html.f-open #fbtn { flex: 0 1 auto; min-width: 96px; }
   #list { min-height: 120px; }
 }
@@ -1598,4 +1567,253 @@ button.danger:disabled { opacity: .55; cursor: default; }
   display: flex; gap: 16px; padding: 8px 16px;
   border-top: 1px solid var(--line); background: var(--panel2);
   font-size: 11.5px; color: var(--dim);
+}
+
+/* ---------- 文件夹选择器（新建会话 · 📁） ---------- */
+#dirmodal {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: none;
+  align-items: center; justify-content: center; z-index: 11;
+}
+#dirmodal.show { display: flex; }
+#dirmodal .box {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 18px; width: 560px; max-width: 92vw; display: flex; flex-direction: column;
+}
+#dirmodal .dhead { display: flex; gap: 8px; margin-bottom: 10px; }
+#dirmodal .dhead input {
+  flex: 1; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
+  padding: 7px 10px; color: var(--txt); font-family: Consolas, monospace; font-size: 13px;
+}
+#dirmodal .dhead input:focus { border-color: var(--accent); outline: none; }
+#dirmodal .dhead button, #dirmodal .drow button {
+  background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 12px; color: var(--txt); font-size: 13px; cursor: pointer;
+}
+#dirmodal .dhead button:hover { border-color: var(--accent); }
+#dirmodal .dhead button:disabled { opacity: .35; cursor: default; }
+#dirmodal .dhead button.on { border-color: var(--accent); color: var(--accent); }
+#dirlist {
+  max-height: 340px; overflow-y: auto; background: var(--panel2);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px;
+}
+#dirlist .dir-item {
+  padding: 6px 10px; border-radius: 5px; font-size: 13.5px; color: var(--txt);
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#dirlist .dir-item:hover { background: rgba(91, 157, 255, .15); }
+#dirlist .dir-empty { padding: 10px; font-size: 12.5px; color: var(--dim); }
+#dirmodal .drow {
+  display: flex; gap: 10px; align-items: center; margin-top: 12px;
+}
+#dirmodal .drow #dir-info { flex: 1; font-size: 12px; color: var(--dim); }
+#dirmodal .drow .primary { border-color: var(--accent); color: var(--accent); }
+
+/* 工作目录输入框 + 📁 按钮同一行 */
+.cwd-line { display: flex; gap: 8px; }
+.cwd-line input { flex: 1; }
+#cwd-browse-btn {
+  background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
+  padding: 0 12px; font-size: 15px; cursor: pointer;
+}
+#cwd-browse-btn:hover { border-color: var(--accent); }
+
+/* 覆盖 #modal input 的 width:100%，否则会撑破 .cwd-line 的 flex 布局 */
+.cwd-line input { width: auto; min-width: 0; }
+
+/* ============================================================================
+   手机适配补丁二（2026-12-05）
+   ----------------------------------------------------------------------------
+   第一版手机档（1289–1460 行）解决了「能不能用」，真机（小米 15 Pro，CSS 宽
+   412）反馈回来的是「好不好用」。这一批全部关在 @media (max-width:640px) 或
+   (hover:none) 里 —— 桌面 / 平板零变化。
+   实测问题：
+   ① 触屏没有 hover，删除按钮永远显不出来（list.js 在非多选模式照样渲染
+      .delbtn，只是 CSS display:none）→ 手机上既进不了多选也删不掉会话；
+   ② 顶栏两行合计 97px ≈ 正文 6 行：返回键占 51px，其实一个 ‹ 就够；
+   ③ 控件字号普遍 12–14.5px，Android 聚焦输入框会强制整页放大、键盘收起
+      不回弹 → 表单类控件手机档统一提到 16px；
+   ④ 顶栏按钮高 26–29px、删除图标 22px，低于 44px 最小触控目标一截；
+   ⑤ 全面屏手势条 / 刘海没有 safe-area 留白，底部按钮被手势条压住；
+   ⑥ 列表屏右下角的「提问导航」浮球悬在翻页条上，且列表屏根本没有提问
+      可导航 → 隐藏；
+   ⑦ 输入栏「模型 / 强度」两列加标签行合计吃掉约 110px，标签（「模型」）
+      与按钮文案重复 → 手机档藏标签；文件夹选择器没做过窄屏处理。
+   ============================================================================ */
+
+/* 触屏设备：列表行的删除按钮常显（hover 规则在触屏上是死的）。
+   分屏按钮不放开：手机档分屏整体禁用（#paneR 隐藏），放出来是坏功能。
+   🔴 用 640px 断点而不是 (hover:none)：部分 Android 浏览器（含小米自带）
+   自报支持 hover，媒体查询会漏；手机档宽度必然 ≤640，一个条件都跑不掉。 */
+@media (max-width: 640px) {
+  .item .delbtn { display: block; width: 34px; height: 34px; padding: 6px; }
+  .item .delbtn svg { width: 18px; height: 18px; }
+}
+
+@media (max-width: 640px) {
+  /* ---------- ② 顶栏压回一行 ---------- */
+  /* 返回键文字「列表」包在 .btnlong 里（<1280 自动隐藏），只留「‹」。
+     命令回显行收掉 —— 手机上不复制终端命令（恢复命令在 ⋯ 菜单里仍可复制）。
+     条数/跨度（cwdmeta）也收掉：一行里放「‹ + 路径 + 4 按钮」已经顶满，
+     再塞「124 条 · 跨 1.1 天」必然把 ▶ 挤到第二行。这些信息悬停 title 里仍在，
+     且筛选 chip / 桌面档都看得到，不是丢数据。 */
+  #backbtn { padding: 6px 9px; font-size: 17px; line-height: 1; }
+  #bar .cmd { display: none; }
+  #bar .cwdmeta { display: none; }
+  /* 顶栏在 PWA 全屏模式下要躲开刘海/状态栏（safe-area-inset-top）。
+     🔴 flex-wrap:nowrap：手机档强制单行——宽度不够时让 info（路径）收缩省略，
+     绝不让按钮换行。info 的 flex-basis 归 0、min-width 归 0 才能被压到任意窄。 */
+  #bar {
+    padding: calc(9px + env(safe-area-inset-top, 0px)) 10px 9px;
+    gap: 6px; flex-wrap: nowrap;
+  }
+  #bar .info { flex: 1 1 0; min-width: 0; }
+  html.m-view #bar .info { flex: 1 1 0; }
+  /* 字号抬大（原 12px 太挤眼）：按钮 13.5、路径 14；触控目标 34px 高。
+     腾出的 cwdmeta 空间正好抵掉字号增大占的宽度，仍是一行。 */
+  #bar button { min-height: 34px; font-size: 13.5px; padding: 6px 10px; }
+  #bar .cwd { font-size: 14px; }
+  #bar #morebtn { padding: 6px 9px; }
+  #bar #resumebtn { padding: 6px 11px; }
+
+  /* ---------- ① 列表项 / 翻页条加大点击区 ---------- */
+  .item { padding: 10px 10px; min-height: 46px; }
+  .item .title { font-size: 14.5px; }
+  /* 列表屏底部：翻页条躲开全面屏手势条 */
+  #listpager { padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+  #listpager button { min-height: 34px; }
+
+  /* ---------- ⑤ 底部 safe-area ---------- */
+  /* 侧栏顶部（列表屏标题行）躲开状态栏/刘海 */
+  #head { padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
+  #chat { padding-bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
+  #inputbar { padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+  #toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+  /* 右下角提问浮球：输入栏在时让位高度含手势条 */
+  body.has-input #navfab { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+
+  /* ---------- ③ 输入控件 16px，杀掉聚焦自动放大 ---------- */
+  #search, #modal select, #modal input, #modal textarea,
+  #dirmodal .dhead input, #inputbar textarea, #inputbar .ddbtn,
+  .gwfield input, .gwfield select, .gwfield textarea,
+  .gwpicker .pksearch input, #rm-input, .rrow input, .rrow select,
+  #roommodal select, #roommodal input {
+    font-size: 16px;
+  }
+  /* textarea 的 font 是简写（含字号），单写 font-size 会被简写盖掉，必须重声明 */
+  #modal textarea { font-size: 16px; }
+  /* 弹窗 / 筛选 / 多选按钮统一抬到 40px 触控高度 */
+  #modal .row button, #smode, #selbtn, #fbtn { min-height: 40px; }
+
+  /* ---------- ⑥ 列表屏隐藏提问浮球 ---------- */
+  html:not(.m-view) #navfab { display: none; }
+
+  /* ---------- ⑦ 输入栏：藏重复标签，textarea 独占一行 ---------- */
+  #inputbar .selcol label { display: none; }
+  #inputbar .selcol.col-model { width: 104px; }
+  #inputbar .selcol.col-effort { width: 84px; }
+  #inputbar button { padding: 0 14px; }
+  /* 桌面档 textarea 与下拉同排，手机上挤成 180px 宽没法打字。
+     改成输入框独占一行（flex-basis 100%），模型/强度/发送排第二行。 */
+  #inputbar textarea { flex: 1 1 100%; }
+
+  /* ---------- 文件夹选择器窄屏化 ---------- */
+  #dirmodal .box { width: 100%; max-width: 100%; border-radius: 0; padding: 12px; min-height: 100dvh; }
+  #dirmodal .dhead input, #dirmodal .dhead button { min-height: 40px; }
+  #dirmodal .drow button { min-height: 40px; }
+  #dirlist { max-height: calc(100dvh - 190px); }
+  #dirlist .dir-item { padding: 11px 10px; }
+
+  /* ---------- 正文：手机字号略提一档 ---------- */
+  .msg .bubble { font-size: 15px; }
+}
+
+/* ☰ 主菜单手机档（2026-12-05 真机截图反馈）：按钮 white-space:nowrap +
+   长文案（「群聊（多 Agent 会话室）」「隐藏左侧列表（Ctrl+B）」）把菜单撑到
+   ~290px，从 ☰ 的 left 起算直接溢出 412px 屏幕右缘。改 fixed 锚视口 +
+   允许换行，纵向也兜住（菜单 9 项在矮屏可能超出一屏）。 */
+@media (max-width: 640px) {
+  #mainmenu {
+    position: fixed; top: calc(104px + env(safe-area-inset-top, 0px)); left: 10px; right: 10px;
+    min-width: 0; max-width: calc(100vw - 20px);
+    max-height: calc(100dvh - 116px - env(safe-area-inset-top, 0px)); overflow-y: auto;
+  }
+  #mainmenu button { white-space: normal; line-height: 1.35; min-height: 40px; }
+}
+
+/* 手机顶栏压缩（2026-12-05 产品优化后）：
+   头部只有两行——① 品牌 + ☑多选 + ☰ + ＋新建 ② 搜索框 + 标题/全文 + ⚙筛选。
+   fbtn 本体样式见上方「筛选区折叠」块（同在 ≤640），这里只补搜索行的
+   间距与两颗按钮的紧凑尺寸。桌面档零影响（规则全在 640 内）。 */
+@media (max-width: 640px) {
+  #searchrow { gap: 6px; }
+  #searchrow #smode { flex: 0 0 auto; padding: 0 9px; }
+  /* 标题行的多选按钮：跟 ☰ 同规格的紧凑小胶囊 */
+  #head h1 .headbtns #selbtn {
+    flex-shrink: 0; min-height: 30px; padding: 0 9px;
+    font-size: 12px; line-height: 1.4; border-radius: 8px;
+  }
+  /* 标题行下边距收紧一点，进一步压缩头部总高 */
+  #head h1 { margin-bottom: 7px; }
+}
+
+/* ============ 加载骨架屏 + 上滑加载更多（2026-12-05）============ */
+/* 首屏 /api/sessions 未返回前，列表渲染这套占位行而不是「无匹配会话」，
+   避免打开 App 先看到一片「空」的错觉。行高/结构与真实 .item 对齐，
+   数据到达后整片替换不会跳版。shimmer 用 background-position 动画，
+   比 opacity 闪更有「在加载」的方向感。 */
+.skel-wrap { padding: 6px 4px; }
+.skel-row {
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 10px 12px; border-radius: 8px;
+}
+.skel-badge {
+  flex: 0 0 auto; width: 46px; height: 17px; margin-top: 4px;
+  border-radius: 5px;
+}
+.skel-lines { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.skel {
+  display: block; height: 11px; border-radius: 6px;
+  background: linear-gradient(90deg,
+      var(--panel2) 0%, var(--panel2) 35%,
+      #3a3d42 50%, var(--panel2) 65%, var(--panel2) 100%);
+  background-size: 220% 100%;
+  animation: skelShimmer 1.35s ease-in-out infinite;
+}
+.skel.l1 { width: 78%; }
+.skel.l2 { width: 46%; height: 9px; opacity: .72; }
+.skel-badge {
+  background: linear-gradient(90deg,
+      var(--panel2) 0%, var(--panel2) 35%,
+      #3a3d42 50%, var(--panel2) 65%, var(--panel2) 100%);
+  background-size: 220% 100%;
+  animation: skelShimmer 1.35s ease-in-out infinite;
+}
+@keyframes skelShimmer {
+  from { background-position: 130% 0; }
+  to   { background-position: -130% 0; }
+}
+/* 尊重系统的「减少动态效果」：骨架不动，只留静态灰条 */
+@media (prefers-reduced-motion: reduce) {
+  .skel, .skel-badge, .footspin { animation: none; }
+}
+
+/* 手机档列表底部哨兵：还有下一页时显示转圈 + 剩余条数，滚到即自动追加 */
+.listfoot {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 14px 8px calc(18px + env(safe-area-inset-bottom));
+  font-size: 12.5px; color: var(--dim); user-select: none;
+}
+.listfoot.clickable { cursor: pointer; }
+.footspin {
+  width: 14px; height: 14px; flex: 0 0 auto; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: spin .7s linear infinite;
+}
+/* .sstatus / 正文里不是 flex 容器时，span 需要 inline-block 才有尺寸 */
+.sstatus .footspin, .loadhint .footspin { display: inline-block; vertical-align: -2px; }
+
+/* 正文/右栏加载提示：转圈 + 文案，居上留白，代替纯文字「加载中…」 */
+.loadhint {
+  display: flex; align-items: center; justify-content: center; gap: 9px;
+  padding: 48px 16px; font-size: 13px; color: var(--dim);
 }

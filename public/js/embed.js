@@ -19,6 +19,7 @@ function inputBarHtml(embedOn) {
         '<div class="ddlist" id="dd-effort-list"></div>' +
       '</div></div>' +
     '<button class="primary" id="embed-send" onclick="sendEmbed()">发送</button>' +
+    '<div id="embed-queue"></div>' +
   '</div>';
 }
 
@@ -215,7 +216,7 @@ function bindEmbedInput() {
   ta.onkeydown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (!state.embedBusy) sendEmbed();
+      sendEmbed(); // busy 时自动转为入队（见 sendEmbed）
     }
   };
 }
@@ -383,15 +384,53 @@ function setEmbedBusy(busy) {
   const btn = document.getElementById("embed-send");
   const mdd = document.getElementById("dd-model");
   const edd = document.getElementById("dd-effort");
-  if (ta) ta.disabled = busy;
-  if (btn) { btn.disabled = busy; btn.textContent = busy ? "运行中…" : "发送"; }
+  // 运行中不再锁输入：消息进队列，当前轮跑完自动依次发送（借鉴 Orca chat）
+  if (ta) ta.disabled = false;
+  if (ta) ta.placeholder = busy ? "输入内容将排队，本轮跑完自动发送…" : "继续此会话…";
+  if (btn) { btn.disabled = false; btn.textContent = busy ? "排队" : "发送"; }
   if (mdd) mdd.style.pointerEvents = busy ? "none" : "";
   if (edd) edd.style.pointerEvents = busy ? "none" : "";
-  if (!busy && ta) ta.focus();
+  if (!busy) { if (ta) ta.focus(); drainQueue(); }
+  renderQueue();
+}
+
+/* ---- 消息队列：busy 时点发送 = 入队；空闲时自动依次出队 ----
+   入队只收纯文本；模型/思考强度选择器在 busy 时是锁的，出队沿用当前值即可。 */
+function enqueueMsg(text) {
+  if (!state.queue) state.queue = [];
+  state.queue.push({ owner: state.active && state.active.file, text });
+  renderQueue();
+}
+
+function renderQueue() {
+  const wrap = document.getElementById("embed-queue");
+  if (!wrap) return;
+  const q = state.queue || [];
+  if (!q.length) { wrap.innerHTML = ""; wrap.classList.remove("show"); return; }
+  wrap.classList.add("show");
+  wrap.innerHTML = q.map((m, i) =>
+    '<span class="qitem" title="' + escAttr(m.text) + '">' + esc(m.text.slice(0, 24)) +
+    (m.text.length > 24 ? "…" : "") +
+    '<button class="qdel" onclick="dequeueMsg(' + i + ')" title="撤回这条">✕</button></span>').join("") +
+    '<button class="qclear" onclick="clearQueue()">清空队列</button>';
+}
+
+function dequeueMsg(i) { (state.queue || []).splice(i, 1); renderQueue(); }
+function clearQueue() { state.queue = []; renderQueue(); }
+
+function drainQueue() {
+  const q = state.queue || [];
+  // 只发属于当前会话的排队消息；切了会话就留在队列里等切回去
+  const hit = q.findIndex((m) => state.active && m.owner === state.active.file);
+  if (hit < 0 || state.embedBusy || state.creating) return;
+  const [m] = q.splice(hit, 1);
+  renderQueue();
+  const ta = document.getElementById("embed-input");
+  if (ta) ta.value = m.text;
+  sendEmbed();
 }
 
 async function sendEmbed() {
-  if (state.embedBusy) return;
   const ta = document.getElementById("embed-input");
   const text = (ta && ta.value || "").trim();
   if (!text) return;
@@ -400,6 +439,13 @@ async function sendEmbed() {
   // 看起来就是「输入消息报错」。现在明确告诉他为什么没发出去。
   if (!state.active) {
     toast("当前没有打开的会话，先点左侧列表选一个，或等新建跑完");
+    return;
+  }
+  // 运行中 → 入队而不是丢弃（队列在当前轮结束后自动发送）
+  if (state.embedBusy) {
+    if (ta) ta.value = "";
+    enqueueMsg(text);
+    toast("已排队，本轮结束后自动发送");
     return;
   }
 

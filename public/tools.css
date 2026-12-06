@@ -131,3 +131,122 @@ table.usage-tbl td.day { color: var(--txt); }
   #toolsbar { padding: 9px 12px; }
   .todo-tools { flex-direction: column; gap: 4px; }
 }
+
+/* ===================== worktree diff 审查抽屉 ===================== */
+#wtdrawer {
+  position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 60;
+  display: none; align-items: stretch; justify-content: flex-end;
+}
+#wtdrawer.show { display: flex; }
+#wtdrawer { flex-direction: column; }
+.wd-head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+  background: var(--panel); border-bottom: 1px solid var(--border);
+}
+.wd-head b { font-size: 15px; }
+.wd-sub { font-size: 12.5px; color: var(--dim); }
+.wd-head .grow { flex: 1; }
+.wd-head button { font-size: 13px; padding: 5px 11px; }
+.wd-body { flex: 1; display: flex; min-height: 0; background: var(--bg); }
+.wd-files {
+  width: 260px; min-width: 160px; overflow-y: auto; flex-shrink: 0;
+  border-right: 1px solid var(--line); background: var(--panel);
+  display: flex; flex-direction: column; padding: 6px;
+}
+.wdf {
+  display: flex; align-items: center; gap: 7px; text-align: left; width: 100%;
+  padding: 6px 8px; border: 0; border-radius: 7px; cursor: pointer;
+  background: transparent; color: var(--txt); font-size: 12.5px;
+}
+.wdf:hover { background: var(--panel2); }
+.wdf.on { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.wdf-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.wdf-c { font-family: var(--mono); font-size: 11px; color: var(--dim); white-space: nowrap; }
+.wa { color: #7bc47f; font-weight: 700; }
+.wd-el, span.wd { color: #e07880; font-weight: 700; }
+.wm { color: #e0b070; font-weight: 700; }
+.wr { color: #7aa2e8; font-weight: 700; }
+.wdf-empty { padding: 14px; font-size: 13px; color: var(--dim); }
+.wd-diff { flex: 1; min-width: 0; overflow: auto; padding: 10px 12px; }
+.wd-blank { padding: 24px 10px; color: var(--dim); font-size: 13px; text-align: center; }
+.wdd-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-family: var(--mono); font-size: 12.5px; color: var(--accent);
+  padding: 4px 2px 8px; border-bottom: 1px solid var(--line-soft); margin-bottom: 6px;
+  word-break: break-all;
+}
+.wdd { font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+.dl { white-space: pre-wrap; word-break: break-all; padding: 0 4px; border-radius: 3px; }
+.dl.a { background: rgba(46,160,67,.16); color: #a6e8ab; }
+.dl.d { background: rgba(248,81,73,.14); color: #f0a8ad; }
+.dl.h { color: #7aa2e8; background: rgba(80,120,200,.10); }
+.dl.meta { color: var(--dim); }
+
+/* wt-help / wt-actions / wt-tag（worktree 页签） */
+.wt-help { font-size: 13px; color: var(--dim); line-height: 1.6; margin: 6px 0 10px; }
+.wt-help b { color: var(--txt); }
+.wt-actions { display: flex; gap: 8px; }
+.wt-actions button { font-size: 13.5px; padding: 6px 12px; }
+.wt-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--panel2); color: var(--dim); }
+
+/* ===================== fan-out modal ===================== */
+#fanmodal {
+  position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 55;
+  display: none; align-items: center; justify-content: center; padding: 20px;
+}
+#fanmodal.show { display: flex; }
+.fm-box {
+  width: min(920px, 100%); max-height: 90vh; overflow: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
+}
+.fm-box h3 { font-size: 16px; color: #fff; margin-bottom: 4px; }
+.fm-lb { display: block; font-size: 13px; color: var(--dim); margin: 10px 0 4px; }
+.fm-in, .fm-ta {
+  width: 100%; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px;
+  color: var(--txt); font-size: 13.5px; padding: 8px 10px; font-family: inherit;
+}
+.fm-tools { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; }
+.fm-ck { font-size: 13.5px; color: var(--txt); display: inline-flex; gap: 5px; align-items: center; }
+.fm-body { margin-top: 14px; }
+.fan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.fan-card {
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 6px; min-height: 120px;
+}
+.fan-card.running { border-color: var(--accent); }
+.fan-card.done { border-color: #2e6b34; }
+.fan-card.error, .fan-card.killed { border-color: #7a3040; }
+.fan-top { display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
+.fan-branch { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.fan-prev { font-size: 12.5px; color: var(--dim); line-height: 1.5; max-height: 90px; overflow: hidden; word-break: break-all; }
+.fan-prev.dim { font-style: italic; }
+.fan-err { font-size: 12px; color: #f0a8ad; word-break: break-all; max-height: 60px; overflow: auto; }
+.fan-foot { margin-top: auto; display: flex; justify-content: flex-end; gap: 8px; }
+.fan-foot button { font-size: 13px; padding: 5px 12px; }
+
+/* ===================== 消息排队（输入栏） ===================== */
+#embed-queue { display: none; flex-wrap: wrap; gap: 6px; width: 100%; padding: 2px 2px 0; }
+#embed-queue.show { display: flex; }
+.qitem {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  font-size: 12px; color: var(--dim); background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px;
+}
+.qitem span, .qitem { overflow: hidden; }
+.qdel {
+  border: 0; background: transparent; color: var(--dim); cursor: pointer;
+  font-size: 11px; padding: 1px 5px; border-radius: 50%;
+}
+.qdel:hover { color: var(--danger); background: rgba(224,85,97,.15); }
+.qclear {
+  border: 0; background: transparent; color: var(--dim); cursor: pointer; font-size: 12px;
+}
+.qclear:hover { color: var(--danger); }
+
+@media (max-width: 640px) {
+  .wd-files { width: 150px; }
+  .wd-diff { padding: 8px; }
+  .dl { font-size: 11px; }
+  .fan-grid { grid-template-columns: 1fr; }
+}

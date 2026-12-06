@@ -50,6 +50,12 @@ const state = {
 
 const LIST_PAGE_SIZE = 25;
 // 正文不分页，没有消息分页尺寸
+// —— 手机档无限滚动（2026-12-05）——
+// listLoaded: 首屏 /api/sessions 是否返回过。未返回前列表渲染骨架屏而不是「无匹配会话」。
+// prefPages:  手机档一次渲染几页。刚进会话时列表只有骨架，用户还没开始滚，
+//             首帧预铺 2 页能减少「边滚边等」的顿挫；往后每滚到底再 +1 页。
+state.listLoaded = false;
+state.prefPages = 1;
 
 const $ = (s) => document.querySelector(s);
 
@@ -79,6 +85,30 @@ function fmtTime(ms) {
   const d = new Date(ms);
   return d.toLocaleDateString("zh-CN") + " " +
     d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+}
+
+// 相对时间（2026-12-05 产品优化）：列表行原来显示「2026/12/5 19:34」这种
+// 绝对时间——先要在心里跟"现在"做减法才知道新旧。改成「刚刚 / 14分钟前 /
+// 今天 11:20 / 昨天 18:04 / 3天前 / 12月2日」，扫一眼即得。完整时间放 title，
+// 悬停可见，不丢信息。
+function fmtRelTime(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const now = new Date();
+  const diff = now - ms;
+  if (diff < 60000) return "刚刚";
+  if (diff < 3600000) return Math.floor(diff / 60000) + "分钟前";
+  // 自然日差：按日历日（抹掉时分秒）比，不按 24h 滚动
+  const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const d0 = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((day0 - d0) / 86400000);
+  const hm = d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  if (days === 0) return "今天 " + hm;
+  if (days === 1) return "昨天 " + hm;
+  if (days <= 6) return days + "天前";
+  if (d.getFullYear() === now.getFullYear())
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
 }
 
 function fmtSize(b) {

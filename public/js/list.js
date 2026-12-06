@@ -47,7 +47,7 @@ function itemEl(s, withBadge) {
     '<div class="body">' +
       '<div class="title">' + esc(s.title) + '</div>' +
       '<div class="meta">' + badge + emptyTag +
-        '<span>' + fmtTime(s.mtime) + '</span>' +
+        '<span class="mtime" title="' + esc(fmtTime(s.mtime)) + '">' + fmtRelTime(s.mtime) + '</span>' +
         '<span>' + fmtSize(s.size) + '</span>' +
         '<span>' + esc(shortCwd(s.cwd)) + '</span>' +
       '</div>' +
@@ -86,6 +86,11 @@ function itemEl(s, withBadge) {
 
 
 function renderList() {
+  // 查询签名（类型|时间|搜索词）变了 → 收回无限滚动的预铺页。
+  // 放在最顶（早于全文搜索的早返回）：两种列表视图共用一套预铺状态，
+  // 集中在这判断，不用在每个 filter/搜索回调里各补一行 reset。
+  const sig = [state.typeFilter, state.timeFilter, ($("#search").value || "")].join("\u0001");
+  if (sig !== state._listSig) { state._listSig = sig; state.prefPages = 1; }
   // 手机档「筛选」按钮上的条件摘要跟着列表一起更新：
   // 类型 / 时间 / 搜索词都只影响列表，挂在这里一次覆盖三条路径，
   // 不用在每个 setTypeFilter / bindTimeChips / 搜索回调里各补一行（漏一个就不同步）。
@@ -98,12 +103,25 @@ function renderList() {
     return;
   }
 
+  // 数据还没到（首屏 /api/sessions 在途）：渲染骨架屏。
+  // 直接走下面的分支会命中「无匹配会话」—— 用户打开 App 先看到一片
+  // 「没有会话」的错觉，等数据到了又整屏跳没，体验很怪。
+  if (!state.listLoaded) { renderSkeleton(); return; }
+
   const set = filteredSessions();
   const totalPages = Math.max(1, Math.ceil(set.length / LIST_PAGE_SIZE));
   if (state.listPage >= totalPages) state.listPage = totalPages - 1;
   if (state.listPage < 0) state.listPage = 0;
 
-  const pageItems = set.slice(state.listPage * LIST_PAGE_SIZE, (state.listPage + 1) * LIST_PAGE_SIZE);
+  // 手机档：底部翻页条换成「上滑加载更多」——渲染当前页 + 预铺的后续页，
+  // 滚到底再追加一页（见 bindListInfinite / appendNextPage）。
+  // 桌面档保持逐页翻不动：滚轮在窄侧栏里翻页不如按钮直观。
+  const infinite = isPhone();
+  const endPage = infinite
+    ? Math.min(totalPages - 1, state.listPage + state.prefPages - 1)
+    : state.listPage;
+  const pageItems = set.slice(state.listPage * LIST_PAGE_SIZE,
+    (endPage + 1) * LIST_PAGE_SIZE);
   const list = $("#list");
   list.innerHTML = "";
 
@@ -113,17 +131,13 @@ function renderList() {
     for (const s of pageItems) list.appendChild(itemEl(s, true));
   } else {
     // 「全部」视图：页内按工具分组，分页统一由底部全类分页器控制。
-    // 每组包进 .ggroup：左侧细引导线把行串到组头（Antumi 树形分组观感）
+    // 组头整行删掉——工具计数在筛选 chip 上已有，重复一行纯占空间；
+    // 保留 .ggroup 左侧细引导线做视觉分组，组间用间距分隔即可。
     for (const tool of ["codex", "claude", "pi", "dsh", "hermes"]) {
       const items = pageItems.filter((s) => s.tool === tool);
       if (!items.length) continue;
       const g = document.createElement("div");
-      g.className = "ggroup";
-      const gh = document.createElement("div");
-      gh.className = "ghead";
-      gh.innerHTML = '<span class="badge b-' + tool + '">' + TOOL_LABELS[tool] + '</span>' +
-        '<span class="gcount">' + items.length + ' 个</span>';
-      g.appendChild(gh);
+      g.className = "ggroup gg-" + tool;
       for (const s of items) g.appendChild(itemEl(s, false));
       list.appendChild(g);
     }
@@ -132,7 +146,87 @@ function renderList() {
   if (!list.children.length) {
     list.innerHTML = '<div style="padding:20px;color:var(--dim);font-size:12px">无匹配会话</div>';
   }
-  renderListPager(totalPages, set.length);
+  if (infinite) renderListFoot(totalPages, set.length);
+  else renderListPager(totalPages, set.length);
+}
+
+/* 手机档列表底部：还有下一页 → 哨兵 + 转圈（滚到即自动追加）；
+   全部加载完 → 一行收尾提示。哨兵进视口由 bindListInfinite 的
+   IntersectionObserver 触发 appendNextPage。 */
+function renderListFoot(totalPages, total) {
+  const list = $("#list");
+  const pager = $("#listpager");
+  if (pager) pager.innerHTML = "";
+  const end = Math.min(totalPages - 1, state.listPage + state.prefPages - 1);
+  if (end >= totalPages - 1) {
+    if (total > LIST_PAGE_SIZE) {
+      const d = document.createElement("div");
+      d.className = "listfoot";
+      d.textContent = "已全部加载 · 共 " + total + " 个";
+      list.appendChild(d);
+    }
+    return;
+  }
+  const d = document.createElement("div");
+  d.className = "listfoot";
+  d.id = "listfoot";
+  d.innerHTML = '<span class="footspin"></span>上滑加载更多（还有 ' +
+    (total - (end + 1) * LIST_PAGE_SIZE) + ' 个）';
+  list.appendChild(d);
+  observeListFoot();
+}
+
+/* 骨架屏：列表未加载时的占位动画（手机 / 桌面通用，≤400px 侧栏也放得下）。
+   行结构对齐真实 item（标题条 + meta 条），shimmer 扫过，加载完被 renderList 整体替换。 */
+function renderSkeleton() {
+  const list = $("#list");
+  if (!list) return;
+  const row = () =>
+    '<div class="skel-row"><span class="skel-badge"></span>' +
+    '<div class="skel-lines"><span class="skel l1"></span><span class="skel l2"></span></div></div>';
+  list.innerHTML = '<div class="skel-wrap" aria-hidden="true">' + row().repeat(8) + "</div>";
+  const pager = $("#listpager");
+  if (pager) pager.innerHTML = "";
+}
+
+let listFootIO = null;
+function observeListFoot() {
+  const foot = $("#listfoot");
+  if (!foot) return;
+  // 环境不支持 IntersectionObserver（老浏览器）→ 退回底部按钮，不至于永远加载不出
+  if (!("IntersectionObserver" in window)) {
+    foot.classList.add("clickable");
+    foot.textContent = "点击加载更多";
+    foot.onclick = appendNextPage;
+    return;
+  }
+  if (listFootIO) listFootIO.disconnect();
+  listFootIO = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (en.isIntersecting) { appendNextPage(); break; }
+    }
+  }, { root: $("#list"), rootMargin: "120px 0px" });
+  listFootIO.observe(foot);
+}
+
+/* 滚到底：追加下一页。数据都在前端（/api/sessions 全量下发，分页纯客户端切片），
+   所以无需再请求，直接多渲染一页 + 滚轮体验保持连续。150ms 节流防 IO 抖动连触；
+   被节流跳过的这次不能直接丢——新哨兵若已在视口内，IO 只会触发一次，
+   丢弃 = 转圈永远停着，所以排一个延迟重试。 */
+let appendTs = 0, appendPending = false;
+function appendNextPage() {
+  if (!isPhone()) return;
+  const now = Date.now();
+  if (now - appendTs < 150) {
+    if (!appendPending) {
+      appendPending = true;
+      setTimeout(() => { appendPending = false; appendNextPage(); }, 160);
+    }
+    return;
+  }
+  appendTs = now;
+  state.prefPages += 1;
+  renderList();
 }
 
 function renderListPager(totalPages, total) {
@@ -161,6 +255,7 @@ function setTypeFilter(tool) {
   if (!tool) return;
   state.typeFilter = tool;
   state.listPage = 0;
+  state.prefPages = 1;   // 条件变了 → 已预铺的后续页不再属于新集合，收回
   document.querySelectorAll(".tchip[data-t]").forEach((x) => x.classList.remove("on"));
   const chip = document.querySelector('.tchip[data-t="' + tool + '"]');
   if (chip) chip.classList.add("on");
@@ -170,11 +265,21 @@ function setTypeFilter(tool) {
 }
 
 async function loadSessions() {
-  const r = await fetch("/api/sessions?force=1");
-  state.sessions = await r.json();
-  state.listPage = 0;
-  renderList();
-  updateStats();
+  let failed = null;
+  try {
+    const r = await fetch("/api/sessions?force=1");
+    state.sessions = await r.json();
+  } catch (e) {
+    failed = e;
+  } finally {
+    // 无论成败都要退出骨架屏：失败时画面停在闪烁占位行上，用户以为还在加载
+    state.listLoaded = true;
+    state.listPage = 0;
+    state.prefPages = 1;   // 换数据集 → 无限滚动从第一页重新铺
+    renderList();
+    updateStats();
+  }
+  if (failed) throw failed;   // 交给调用方 toast
 }
 
 // 刷新按钮：列表 + 当前打开的会话正文一起重取
@@ -203,18 +308,21 @@ async function refreshAll(btn) {
 }
 
 function updateStats() {
+  // 计数直接填进工具 chip 的 <b>（2026-12-05 产品优化：原独立统计网格已删，
+  // 「每工具多少个」和「按工具筛选」是同一件事，合并后省两行头部）。
+  // 「全部」chip 显示总数；某工具为 0 → chip 置灰（.zero）但仍可点（点了
+  // 就是空列表 + 「无匹配会话」，比禁用更好解释，也不会让人怀疑筛选坏了）。
   const c = { codex: 0, claude: 0, pi: 0, dsh: 0, hermes: 0 };
   for (const s of state.sessions) c[s.tool] = (c[s.tool] || 0) + 1;
-  const el = $("#stats");
-  if (!el) return;
-  // 用独立的 .st 元素而不是拼字符串：拼接的整串在窄侧栏里会从任意字间断开，
-  // 「Hermes 23」会被拆到第二行独自占位。flex + nowrap 保证每项整体换行。
-  const parts = [
-    ["Codex", c.codex], ["Claude", c.claude], ["Pi", c.pi],
-    ["DeepSeek", c.dsh], ["Hermes", c.hermes],
-  ];
-  el.innerHTML = parts.map(([name, n]) =>
-    '<span class="st">' + esc(name) + ' <b>' + n + "</b></span>").join("");
+  const all = document.querySelector('#typebar .tchip[data-t="all"] b');
+  if (all) all.textContent = state.sessions.length;
+  for (const t of ["codex", "claude", "pi", "dsh", "hermes"]) {
+    const chip = document.querySelector('#typebar .tchip[data-t="' + t + '"]');
+    if (!chip) continue;
+    const b = chip.querySelector("b");
+    if (b) b.textContent = c[t] || 0;
+    chip.classList.toggle("zero", !(c[t] > 0));
+  }
 }
 
 function bindSearch() {
@@ -297,12 +405,12 @@ function bindSessPeek() {
   list.addEventListener("scroll", () => { if (SP.shownFor) hideSessPeek(); });
 }
 
-// 时间筛选 chip
+// 时间筛选 chip（与工具 chip 合并进 #typebar 后，用 [data-d] 区分两组）
 function bindTimeChips() {
-  document.querySelectorAll("#timebar .tchip").forEach((ch) => {
+  document.querySelectorAll(".tchip[data-d]").forEach((ch) => {
     ch.onclick = () => {
       state.timeFilter = Number(ch.dataset.d) || 0;
-      document.querySelectorAll("#timebar .tchip").forEach((x) => x.classList.remove("on"));
+      document.querySelectorAll(".tchip[data-d]").forEach((x) => x.classList.remove("on"));
       ch.classList.add("on");
       state.listPage = 0;
       // 全文模式下时间条件由后端过滤，必须重搜一次

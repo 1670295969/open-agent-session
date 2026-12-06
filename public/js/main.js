@@ -105,7 +105,7 @@ function updateFilterBtn() {
   const tool = state.typeFilter && state.typeFilter !== "all"
     ? (TOOL_LABELS[state.typeFilter] || state.typeFilter) : "";
   if (tool) parts.push(tool);
-  if (state.timeFilter) parts.push(state.timeFilter === 1 ? "今天" : state.timeFilter + " 天");
+  if (state.timeFilter) parts.push(state.timeFilter === 1 ? "今天" : state.timeFilter + "天");
   const q = ($("#search") && $("#search").value || "").trim();
   if (q) parts.push("“" + (q.length > 8 ? q.slice(0, 8) + "…" : q) + "”");
   const sum = $("#fbtsum");
@@ -113,6 +113,11 @@ function updateFilterBtn() {
   // 摘要非默认（有筛选/有搜索）→ 按钮描边高亮，提示「列表被筛过」
   btn.classList.toggle("on", parts.length > 0);
 }
+
+// ---- 顶栏控件布局（2026-12-05 产品优化后）----
+// ☑多选 常驻标题行 .headbtns，⚙筛选 常驻 #searchrow（桌面档由 CSS
+// display:none 隐藏）。两者都写死在 index.html 里，跨断点纯靠 CSS 切换，
+// 不再需要 JS 挪 DOM——原来的 relocateHeaderControls 连同 #statsrow 一起删了。
 
 function initMobile() {
   // 手机上先看列表（不记忆偏好：每次进来都是列表更符合预期）
@@ -136,6 +141,10 @@ function initMobile() {
     } else if (!wasPhone) {
       applyMobileView(false);          // 刚变窄：回到列表，避免正文凭空消失
     }
+    // 断点切换会改变列表底部形态（手机=上滑加载更多哨兵 / 桌面=翻页条）。
+    // 若只在 boot 时按当时视口渲染，桌面窗口缩到手机宽会残留翻页条、
+    // 手机放大到桌面宽拿不到哨兵。这里跨断点时重渲染一次列表纠正。
+    if (wasPhone !== mq.matches && typeof renderList === "function") renderList();
     wasPhone = mq.matches;
   };
   if (mq.addEventListener) mq.addEventListener("change", onChange);

@@ -1,0 +1,252 @@
+/* Worktree 审查闭环（借鉴 Orca）：diff 审查抽屉 + 一键回流 + 删除保护 + fan-out 对比。
+   数据接口全部在 /api/worktree/*、/api/fanout*（见 lib/worktree.js）。 */
+"use strict";
+
+/* ===================== diff 审查抽屉 ===================== */
+const wtd = { path: "", data: null, sel: -1 };
+
+function wtOpenDiff(path) {
+  wtd.path = path; wtd.data = null; wtd.sel = -1;
+  const m = document.getElementById("wtdrawer");
+  m.classList.add("show");
+  m.innerHTML = '<div class="wd-head"><b>🔍 审查改动</b><span class="wd-sub">加载中…</span>' +
+    '<span class="grow"></span><button onclick="wtCloseDiff()">✕</button></div>' +
+    '<div class="wd-body"><div class="tools-loading">正在生成 diff…</div></div>';
+  toolsFetch("/api/worktree/diff?path=" + encodeURIComponent(path))
+    .then((d) => { wtd.data = d; wtRenderDiff(); })
+    .catch((e) => {
+      const b = m.querySelector(".wd-body");
+      if (b) b.innerHTML = '<div class="tools-empty">⚠ ' + esc(e.message) + "</div>";
+      const s = m.querySelector(".wd-sub");
+      if (s) s.textContent = "";
+    });
+}
+function wtCloseDiff() {
+  const m = document.getElementById("wtdrawer");
+  m.classList.remove("show"); m.innerHTML = "";
+  wtd.data = null;
+}
+
+function wtRenderDiff() {
+  const m = document.getElementById("wtdrawer");
+  const d = wtd.data;
+  if (!d) return;
+  const files = d.files;
+  if (wtd.sel >= files.length) wtd.sel = -1;
+  const list = files.length
+    ? files.map((f, i) => {
+        const tagc = f.status === "A" ? "wa" : f.status === "D" ? "wd" : f.status === "R" ? "wr" : "wm";
+        return '<button class="wdf ' + (i === wtd.sel ? "on" : "") + '" onclick="wtPick(' + i + ')">' +
+          '<span class="' + tagc + '">' + f.status + "</span>" +
+          '<span class="wdf-n">' + esc(f.file) + "</span>" +
+          '<span class="wdf-c">' + (f.add ? "+" + f.add : "") + (f.del ? " -" + f.del : "") +
+          (f.skipped || f.truncated ? " ⋯" : "") + "</span></button>";
+      }).join("")
+    : '<div class="wdf-empty">没有改动</div>';
+  const cur = wtd.sel >= 0 ? files[wtd.sel] : null;
+  m.innerHTML =
+    '<div class="wd-head"><b>🔍 审查改动</b>' +
+      '<span class="wd-sub">⎇ ' + esc(d.branch || "?") + " · " + files.length + " 个文件" +
+      (d.commits.length ? " · " + d.commits.length + " 个提交" : "") +
+      (d.truncated ? " · 有超大文件已截断" : "") + "</span>" +
+      '<span class="grow"></span>' +
+      '<button class="primary" onclick="wtMergeBack(\'auto\')" ' +
+        (files.length ? "" : "disabled ") + 'title="把 worktree 的改动带回主工作区">⇦ 回流主工作区</button>' +
+      '<button onclick="wtClean()" title="回流完成后删除这个 worktree">🗑 清理</button>' +
+      '<button onclick="wtCloseDiff()">✕</button></div>' +
+    '<div class="wd-body">' +
+      '<div class="wd-files">' + list + "</div>" +
+      '<div class="wd-diff">' + (cur ? wtDiffHtml(cur) :
+        '<div class="wd-blank">← 选择左侧文件查看逐行改动</div>') + "</div>" +
+    "</div>";
+}
+
+function wtPick(i) { wtd.sel = i; wtRenderDiff(); }
+
+// unified diff → 行级着色 HTML。文件级展开，组内 >400 行只显前 400。
+function wtDiffHtml(f) {
+  const head = '<div class="wdd-head"><span>' + esc(f.file) + "</span>" +
+    '<button class="todo-btn" onclick="copyText(' + JSON.stringify(f.diff || "") +
+    ",\"已复制该文件 diff\")\">⧉</button></div>";
+  if (f.skipped) return head + '<div class="wd-blank">二进制 / 超大文件，内容省略。</div>';
+  const lines = (f.diff || "").split("\n");
+  let shown = 0, body = "", overflow = 0;
+  for (const l of lines) {
+    let cls = "";
+    if (l.startsWith("@@")) cls = "h";
+    else if (l.startsWith("+")) cls = "a";
+    else if (l.startsWith("-")) cls = "d";
+    else if (l.startsWith("diff ") || l.startsWith("index ") ||
+             l.startsWith("new file") || l.startsWith("deleted file")) cls = "meta";
+    if (cls === "a" || cls === "d" || cls === "h") {
+      if (shown >= 400) { overflow++; continue; }
+      shown++;
+    }
+    body += '<div class="dl ' + cls + '">' + esc(l || " ") + "</div>";
+  }
+  if (overflow) body += '<div class="wd-blank">…还有 ' + overflow + " 行改动未显示</div>";
+  return head + '<div class="wdd">' + body + "</div>";
+}
+
+/* ===================== 一键回流 ===================== */
+function wtMergeBack(mode, force, patch) {
+  const d = wtd.data;
+  if (!d) return;
+  toolsFetch("/api/worktree/mergeback", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ wtPath: wtd.path, mode, force: !!force, patch }),
+  }).then((r) => {
+    if (r.need === "patch") {
+      if (!confirm("主工作区有未提交改动。\n继续将以三方合并(git apply --3way)方式叠加，冲突时整包拒绝。\n\n确认继续？")) return;
+      return wtMergeBack("patch", true, r.patch);
+    }
+    if (r.need === "cherry") {
+      if (!confirm(r.error + "\n\n确认改用「仅应用改动(patch)」回流？")) return;
+      return wtMergeBack("patch", true, null);
+    }
+    toast(r.note || ("已回流：" + (r.via === "patch" ? r.applied + " 行改动 → " : r.commits + " 个提交 → ") + r.main));
+    wtOpenDiff(wtd.path); // 重查（回流后主工作区变了，worktree 相对新基线可能已干净）
+  }).catch((e) => toast("回流失败：" + e.message));
+}
+
+/* ===================== 清理（删除保护） ===================== */
+function wtClean() { wtRemove(wtd.path, false, true); }
+
+function wtRemove(p, force, fromDrawer) {
+  toolsFetch("/api/worktree/remove", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ wtPath: p, force: !!force, deleteBranch: true }),
+  }).then((r) => {
+    toast("已删除 " + (r.branch || "") );
+    if (fromDrawer || document.getElementById("wtdrawer").classList.contains("show")) wtCloseDiff();
+    if (window.tools && tools.open && tools.tab === "worktree") loadTab("worktree");
+  }).catch((e) => {
+    let g = (e && e.body && e.body.guarded) ? e.body : null;
+    if (!g) { try { g = JSON.parse(e.message); } catch {} }
+    if (g && g.guarded) {
+      const preview = (g.files || []).slice(0, 8).map((f) => "  " + f).join("\n");
+      if (confirm("⚠ " + g.msg + (g.ahead ? "（" + g.ahead + " 个未合并提交）" : "") +
+        "\n\n" + preview + ((g.files || []).length > 8 ? "\n  …共 " + g.files.length + " 项" : "") +
+        "\n\n先回流再删；或确认放弃这些改动强制删除？")) {
+        wtRemove(p, true, fromDrawer);
+      }
+      return;
+    }
+    toast("删除失败：" + e.message);
+  });
+}
+
+/* ===================== fan-out 对比 ===================== */
+const fan = { gid: "", timer: 0, sel: "", data: null };
+
+function fanOpen() {
+  const s = state.active;
+  const m = document.getElementById("fanmodal");
+  m.classList.add("show");
+  m.innerHTML =
+    '<div class="fm-box"><h3>⚡ Fan-out 并行对比</h3>' +
+    '<div class="ho-sub">同一需求同时派多个 agent，各占一个隔离 worktree 独立执行，跑完并排 diff 挑最好的回流。</div>' +
+    '<label class="fm-lb">工作目录（git 仓库）</label>' +
+    '<input id="fan-cwd" class="fm-in" value="' + escAttr(s && s.cwd || "") + '">' +
+    '<label class="fm-lb">需求（自动带上当前会话的交接简报，让各家 agent 无缝续接）</label>' +
+    '<textarea id="fan-msg" class="fm-ta" rows="5" placeholder="例：修复列表滚动卡顿，保持现有 API 不变"></textarea>' +
+    '<label class="fm-lb">目标 agent</label>' +
+    '<div class="fm-tools" id="fan-tools">' +
+      ["codex","claude","pi","dsh"].map((t,i) =>
+        '<label class="fm-ck"><input type="checkbox" value="' + t + '"' + (i < 2 ? " checked" : "") + '> ' +
+        esc(TOOL_LABELS[t] || t) + "</label>").join("") +
+    "</div>" +
+    '<div class="fm-body" id="fan-body"></div>' +
+    '<div class="ho-foot"><button onclick="fanClose()">关闭</button>' +
+    '<button class="primary" id="fan-go" onclick="fanStart()">开跑</button></div></div>';
+  if (s) fanPrefillBriefing(s);
+}
+
+// 拉当前会话的交接简报做需求底稿（没有会话/拉不到就留空占位）
+function fanPrefillBriefing(s) {
+  if (!s.file) return;
+  const url = "/api/handoff?file=" + encodeURIComponent(s.file) +
+    "&tool=" + encodeURIComponent(s.tool) +
+    "&title=" + encodeURIComponent(s.title || "") +
+    "&id=" + encodeURIComponent(s.id || "") +
+    "&cwd=" + encodeURIComponent(s.cwd || "");
+  toolsFetch(url).then((d) => {
+    const ta = document.getElementById("fan-msg");
+    if (ta && !ta.value) {
+      ta.placeholder = "已生成简报底稿，可继续补充。简报摘要：\n" +
+        (d.briefing || "").slice(0, 300).replace(/\n/g, " ") + "…";
+      ta.dataset.briefing = d.briefing || "";
+    }
+  }).catch(() => {});
+}
+
+function fanClose() {
+  const m = document.getElementById("fanmodal");
+  m.classList.remove("show"); m.innerHTML = "";
+  if (fan.timer) { clearInterval(fan.timer); fan.timer = 0; }
+  fan.gid = ""; fan.data = null;
+  if (window.tools && tools.open && tools.tab === "worktree") loadTab("worktree");
+}
+
+function fanStart() {
+  const cwd = (document.getElementById("fan-cwd").value || "").trim();
+  const msg0 = (document.getElementById("fan-msg").value || "").trim();
+  const ta = document.getElementById("fan-msg");
+  const briefing = ta.dataset.briefing || "";
+  const message = briefing && msg0 !== briefing
+    ? "上下文交接简报：\n" + briefing + "\n\n本次任务：" + (msg0 || "按简报继续完成任务。")
+    : (msg0 || briefing);
+  if (!cwd || !message) { toast("工作目录和需求都不能为空"); return; }
+  const toolsSel = [...document.querySelectorAll("#fan-tools input:checked")].map((x) => x.value);
+  if (toolsSel.length < 2) { toast("至少勾选 2 个 agent 才叫对比"); return; }
+  document.getElementById("fan-go").disabled = true;
+  toolsFetch("/api/fanout/start", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, message, tools: toolsSel }),
+  }).then((r) => {
+    fan.gid = r.gid;
+    fanPoll();
+    fan.timer = setInterval(fanPoll, 3000);
+  }).catch((e) => {
+    toast("fan-out 启动失败：" + e.message);
+    document.getElementById("fan-go").disabled = false;
+  });
+}
+
+function fanPoll() {
+  if (!fan.gid) return;
+  toolsFetch("/api/fanout?gid=" + fan.gid).then((d) => {
+    fan.data = d;
+    fanRender();
+    if (d.tasks.every((t) => t.state !== "running")) {
+      clearInterval(fan.timer); fan.timer = 0;
+      const b = document.getElementById("fan-go");
+      if (b) b.disabled = false;
+    }
+  }).catch(() => {});
+}
+
+function fanRender() {
+  const el = document.getElementById("fan-body");
+  if (!el || !fan.data) return;
+  const stIcon = { queued: "⏳", running: "🏃", done: "✅", error: "❌", killed: "⏹" };
+  el.innerHTML = '<div class="fan-grid">' + fan.data.tasks.map((t, i) =>
+    '<div class="fan-card ' + t.state + '">' +
+      '<div class="fan-top"><b>' + esc(TOOL_LABELS[t.tool] || t.tool) + "</b>" +
+        '<span>' + stIcon[t.state] + " " + t.state + "</span></div>" +
+      '<div class="fan-branch">⎇ ' + esc(t.branch || "-") + "</div>" +
+      (t.err ? '<div class="fan-err">' + esc(t.err.slice(0, 200)) + "</div>" : "") +
+      (t.preview ? '<div class="fan-prev">' + esc(t.preview) + "</div>" :
+        t.state === "running" ? '<div class="fan-prev dim">正在执行…跑完这里会出现摘要</div>' : "") +
+      '<div class="fan-foot">' +
+        (t.state === "done" || t.state === "error" || t.state === "killed"
+          ? '<button class="primary" onclick="fanDiff(' + i + ')">审查 diff</button>'
+          : "") +
+      "</div></div>").join("") + "</div>";
+}
+
+function fanDiff(i) {
+  const t = fan.data && fan.data.tasks[i];
+  if (!t || !t.worktree) return;
+  wtOpenDiff(t.worktree);
+}

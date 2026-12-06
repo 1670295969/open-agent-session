@@ -29,6 +29,9 @@ if ("serviceWorker" in navigator) {
   <div id="head">
     <h1><span class="brand" title="OpenSession"><span class="blogo">📜 </span>OpenSession</span>
       <span class="headbtns">
+        <!-- 多选是列表操作，桌面/手机统一放标题行（原来在统计行末尾，
+             统计行已删——计数并进工具 chip，见 updateStats） -->
+        <button id="selbtn" onclick="toggleSelectMode()" title="多选后批量删除">☑ 多选</button>
         <span class="mmwrap" id="mmwrap">
           <button class="iconbtn" id="mmbtn" onclick="mainMenu(event)" aria-haspopup="true" aria-expanded="false" title="菜单：刷新 / 网关 / 增强面板 / 侧栏">☰</button>
           <div id="mainmenu" role="menu">
@@ -49,41 +52,35 @@ if ("serviceWorker" in navigator) {
     <div id="searchrow">
       <input id="search" placeholder="搜索标题 / 项目路径…（直达用 Ctrl+K 面板）">
       <button id="smode" onclick="toggleSearchMode()" title="切换搜索范围：标题 / 全文">标题</button>
-    </div>
-  </div>
-  <!-- 筛选区外壳：桌面端是 display:contents（子元素直接参与 #side 的 flex 排布，
-       等于没有这层），只在手机横屏那种矮屏幕上才变成可滚动的盒子 ——
-       否则统计+两行 chip 会把 #list 压到 0 高，列表整片消失。 -->
-  <div id="filters">
-    <div id="statsrow">
-      <!-- 手机档的筛选开关：桌面端 display:none，所以下面三行的原有布局完全不变。
-           手机上「统计 + 工具 chip + 时间 chip」要占近 200px，把列表挤得只剩几行；
-           折叠后这一行只显示「筛选 · 当前条件」，条件写在按钮里——
-           收起状态也看得出列表为什么少了。状态类挂 <html>.f-open。 -->
-      <button id="fbtn" onclick="toggleFilters()" aria-expanded="false" aria-controls="stats typebar timebar">
+      <!-- 手机档的筛选折叠开关；桌面档 CSS 隐藏（display:none），
+           所以放在搜索行里不影响桌面排版。 -->
+      <button id="fbtn" onclick="toggleFilters()" aria-expanded="false" aria-controls="typebar timebar">
+
         <span class="fbt-ico">⚙</span><span>筛选</span>
         <span id="fbtsum" class="fbt-sum">全部</span>
         <span class="fbt-arrow">▾</span>
       </button>
-      <div id="stats"></div>
-      <!-- 多选是「操作」不是「筛选」：放在统计行右侧，不占 chip 行的宽度。
-           原来挤在 chip 行末尾，400px 侧栏里会把 Hermes 顶到第二行。 -->
-      <button id="selbtn" onclick="toggleSelectMode()" title="多选后批量删除">☑ 多选</button>
     </div>
+  </div>
+  <!-- 筛选区外壳：桌面端是 display:contents（子元素直接参与 #side 的 flex 排布，
+       等于没有这层），只在手机横屏那种矮屏幕上才变成可滚动的盒子 ——
+       否则两行 chip 会把 #list 压到 0 高，列表整片消失。 -->
+  <div id="filters">
+    <!-- 工具筛选 + 计数 + 时间筛选合并为一行 chip（2026-12-05 产品优化）：
+         原来「统计网格 + 工具 chip + 时间 chip」三行做同一件事（缩小列表），
+         合并后每个工具 chip 自带数量，时间 chip 跟在后面，头部省两行。 -->
     <div id="typebar">
-      <span class="tchip on all" data-t="all">全部</span>
-      <span class="tchip codex" data-t="codex">Codex</span>
-      <span class="tchip claude" data-t="claude">Claude</span>
-      <span class="tchip pi" data-t="pi">Pi</span>
-      <span class="tchip dsh" data-t="dsh">DeepSeek</span>
-      <span class="tchip hermes" data-t="hermes">Hermes</span>
-    </div>
-    <div id="timebar">
-      <span class="tlabel">时间</span>
-      <span class="tchip on" data-d="0">不限</span>
-      <span class="tchip" data-d="1">今天</span>
-      <span class="tchip" data-d="7">7 天</span>
-      <span class="tchip" data-d="30">30 天</span>
+      <span class="tchip on all" data-t="all">全部<b></b></span>
+      <span class="tchip codex" data-t="codex">Codex<b></b></span>
+      <span class="tchip claude" data-t="claude">Claude<b></b></span>
+      <span class="tchip pi" data-t="pi">Pi<b></b></span>
+      <span class="tchip dsh" data-t="dsh">DeepSeek<b></b></span>
+      <span class="tchip hermes" data-t="hermes">Hermes<b></b></span>
+      <span class="tgroup"><span class="tsep"></span>
+      <span class="tchip time on" data-d="0" title="不限时间">不限</span>
+      <span class="tchip time" data-d="1">今天</span>
+      <span class="tchip time" data-d="7">7天</span>
+      <span class="tchip time" data-d="30">30天</span></span>
     </div>
   </div><!-- /#filters -->
   <div id="selbar"></div>
@@ -154,6 +151,8 @@ if ("serviceWorker" in navigator) {
 
 <!-- 会话移交弹窗：从任意会话「⋯ → 移交给其他 Agent」打开 -->
 <div id="handoffmodal" onclick="if(event.target===this)closeHandoff()"></div>
+<div id="wtdrawer" onclick="if(event.target===this)wtCloseDiff()"></div>
+<div id="fanmodal" onclick="if(event.target===this)fanClose()"></div>
 
 <div id="modal" onclick="if(event.target===this)this.classList.remove('show')">
   <div class="box">
@@ -167,7 +166,10 @@ if ("serviceWorker" in navigator) {
       <option value="hermes">Hermes　—　hermes</option>
     </select>
     <label>工作目录</label>
-    <input id="new-cwd" list="cwds" placeholder="例如 ~ 或 /home/alice/work/myproject" spellcheck="false">
+    <div class="cwd-line">
+      <input id="new-cwd" list="cwds" placeholder="例如 ~ 或 /home/alice/work/myproject" spellcheck="false">
+      <button type="button" id="cwd-browse-btn" title="从文件夹选择" onclick="openDirPicker()">📁</button>
+    </div>
     <div id="new-cwd-tip" class="cwd-tip"></div>
     <datalist id="cwds"></datalist>
     <label>第一条消息　<span class="opt">（仅页面内创建需要，终端方式忽略）</span></label>
@@ -182,6 +184,23 @@ if ("serviceWorker" in navigator) {
 </div>
 
 <div id="delmodal" onclick="if(event.target===this)closeDeleteModal()"></div>
+
+<div id="dirmodal" onclick="if(event.target===this)closeDirPicker()">
+  <div class="box">
+    <div class="dhead">
+      <button type="button" id="dir-up" title="上级目录" onclick="dirUp()">↑</button>
+      <input id="dir-path" spellcheck="false" title="可直接编辑路径后回车跳转">
+      <button type="button" onclick="dirHome()" title="回到主目录">🏠</button>
+      <button type="button" id="dir-hidden-btn" onclick="dirToggleHidden()" title="显示/隐藏隐藏目录">👁</button>
+    </div>
+    <div id="dirlist"></div>
+    <div class="drow">
+      <span id="dir-info"></span>
+      <button type="button" onclick="closeDirPicker()">取消</button>
+      <button type="button" class="primary" onclick="dirPickCurrent()" title="把当前浏览的目录填入工作目录">选择此目录</button>
+    </div>
+  </div>
+</div>
 
 <div id="toast"></div>
 
@@ -214,9 +233,12 @@ if ("serviceWorker" in navigator) {
 <script src="/js/embed.js"></script>
 <script src="/js/outline.js"></script>
 <script src="/js/newmodal.js"></script>
+<script src="/js/dirpicker.js"></script>
 <script src="/js/gateway.js"></script>
 <script src="/js/tools.js"></script>
+<script src="/js/wt.js"></script>
 <script src="/js/roomchat.js"></script>
 <script src="/js/main.js"></script>
+<script src="/js/navstack.js"></script>
 </body>
 </html>

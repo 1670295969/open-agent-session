@@ -16,7 +16,7 @@ function toolsFetch(url, opts) {
   return fetch(url, opts).then(async (r) => {
     let d = null;
     try { d = await r.json(); } catch { d = null; }
-    if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+    if (!r.ok) { const err = new Error((d && d.error) || ("HTTP " + r.status)); err.body = d; throw err; }
     return d;
   });
 }
@@ -253,23 +253,35 @@ function setUsageDays(n) {
 
 /* ===================== Worktree ===================== */
 function renderWt() {
-  const list = (tools.wtData && tools.wtData.worktrees) || [];
-  const head = '<div class="gwcard"><h3>🌳 Worktree 恢复记录 <span class="sub">从会话「⋯ → 在新 worktree 恢复」创建</span></h3>' +
-    '<div style="font-size:13px;color:var(--dim);line-height:1.6">每个 worktree 是会话目录所在 git 仓库的独立工作副本（分支 <code>os/&lt;编号&gt;</code>），' +
-    '恢复会话时不影响你当前的工作区。合并后可在此删除，或手动 <code>git worktree remove</code>。</div></div>';
-  if (!list.length) {
-    page(head + '<div class="tools-empty">还没有 worktree。<br>打开任意会话 → 顶栏「⋯」→「🌳 在新 worktree 恢复」即可创建。</div>');
-    return;
-  }
-  const rows = list.map((w) => {
-    return '<div class="wt-row">' +
-      '<span class="wt-branch">⎇ ' + esc(w.branch || w.name) + '</span>' +
-      '<span class="wt-flag ' + (w.dirty ? "dirty" : "clean") + '">' + (w.dirty ? "有改动" : "干净") + '</span>' +
-      '<span class="wt-path">' + esc(w.path) + '</span>' +
-      '<button class="todo-btn" onclick="copyText(\'' + escAttr(w.path) + '\',\'已复制路径\')" title="复制路径">⧉</button>' +
+  const head = '<div class="gwcard"><h3>🌳 Worktree 隔离任务 <span class="sub">恢复会话 / fan-out 时创建的独立工作副本</span></h3>' +
+    '<div class="wt-help">每个 worktree 是会话仓库的独立副本（分支 <code>os/&lt;编号&gt;</code>），agent 在里面改，主工作区零污染。' +
+    '跑完点「审查」看逐行 diff，满意点「⇦ 回流」带回主工作区，再「🗑」清理。<b>有未提交改动时删除会被拦下</b>。</div>' +
+    '<div class="wt-actions"><button class="primary" onclick="fanOpen()">⚡ Fan-out 并行对比（同需求多 agent 挑最好）</button></div>' +
     '</div>';
-  }).join("");
-  page(head + rows);
+  toolsFetch("/api/worktree/status").catch(() => toolsFetch("/api/worktree")).then((d) => {
+    const list = d.worktrees || [];
+    if (!list.length) {
+      page(head + '<div class="tools-empty">还没有 worktree。<br>打开任意会话 → 顶栏「⋯」→「🌳 在新 worktree 恢复」，或点上方 Fan-out。</div>');
+      return;
+    }
+    // 行数据缓存：onclick 里嵌路径字符串会撞 HTML 引号，统一走索引
+    tools.wtRows = list;
+    const rows = list.map((w, i) => {
+      return '<div class="wt-row">' +
+        '<span class="wt-branch">⎇ ' + esc(w.branch || w.name) + '</span>' +
+        (w.tag ? '<span class="wt-tag">' + esc(w.tag) + '</span>' : '') +
+        '<span class="wt-flag ' + (w.dirty ? "dirty" : "clean") + '">' +
+          (w.dirty ? "● 有改动" : "○ 干净") +
+          (w.changed ? " " + w.changed + "文件" : "") +
+          (w.ahead ? " ·" + w.ahead + "提交" : "") + '</span>' +
+        '<span class="wt-path">' + esc(w.path) + '</span>' +
+        '<button class="todo-btn" onclick="wtOpenDiff(tools.wtRows[' + i + '].path)" title="审查改动">🔍</button>' +
+        '<button class="todo-btn" onclick="wtRemove(tools.wtRows[' + i + '].path,false,false)" title="删除（脏改动会拦截）">🗑</button>' +
+        '<button class="todo-btn" onclick="copyText(tools.wtRows[' + i + '].path,\'已复制路径\')" title="复制路径">⧉</button>' +
+      '</div>';
+    }).join("");
+    page(head + rows);
+  }).catch((e) => toolsErr("worktree 加载失败：" + e.message));
 }
 
 // Esc 关闭增强面板（与网关一致；网关开着时让网关优先）

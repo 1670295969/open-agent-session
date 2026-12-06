@@ -355,8 +355,9 @@ function renderChat() {
   }
 
   if (state.loading) {
+    // 大会话文件解析要 1–3 秒，纯文字「加载中…」看着像卡死 → 转圈动画
     $("#main").innerHTML = '<div class="panes"><div class="pane">' +
-      '<div id="chat"><p style="color:var(--dim)">加载中…</p></div></div></div>';
+      '<div id="chat"><div class="loadhint"><span class="footspin"></span>正在加载会话内容…</div></div></div></div>';
     return;
   }
   if (state.loadErr) {
@@ -395,6 +396,7 @@ function renderChat() {
     '<button data-act="copy" onclick="barMenuAct(\'copy\',this)">⧉ 复制恢复命令</button>',
     '<button data-act="handoff" onclick="barMenuAct(\'handoff\',this)">🤝 移交给其他 Agent</button>',
     '<button data-act="worktree" onclick="barMenuAct(\'worktree\',this)">🌳 在新 worktree 恢复</button>',
+    '<button data-act="fanout" onclick="barMenuAct(\'fanout\',this)">⚡ Fan-out 并行对比</button>',
     '<button data-act="export" onclick="barMenuAct(\'export\',this)">⤓ 导出 Markdown</button>',
     '<button data-act="fold" onclick="barMenuAct(\'fold\',this)">' +
       (state.foldTurns ? "📖 展开所有过程" : "📕 过程折叠成一行") + '</button>',
@@ -407,7 +409,7 @@ function renderChat() {
       ? '<button data-act="takeover" onclick="barMenuAct(\'takeover\',this)">📱 接管到飞书（复制指令）</button>' : "",
   ].join("");
   const bar = '<div id="bar">' +
-      '<button id="backbtn" onclick="backToList()" title="返回会话列表">‹ 列表</button>' +
+      '<button id="backbtn" onclick="backToList()" title="返回会话列表">‹<span class="btnlong"> 列表</span></button>' +
       '<div class="info">' +
       '<div class="cwd">' +
         '<a class="cwdpath" href="#" data-file="' + escAttr(s.cwd || "") + '"' +
@@ -470,7 +472,7 @@ function renderRightPane(p) {
       '<span class="badge b-' + esc(s.tool) + '">' + esc(TOOL_LABELS[s.tool] || s.tool) + "</span>" +
       '<span class="rtitle">' + esc(s.title) + '</span><span class="rgrow"></span>' +
       '<button onclick="closeSplit()">✕</button></div>' +
-      '<div id="chatR"><p style="color:var(--dim)">加载中…</p></div></div>';
+      '<div id="chatR"><div class="loadhint"><span class="footspin"></span>正在加载…</div></div></div>';
   }
   if (p.err) {
     return '<div class="pane" id="paneR"' + wstyle + '><div class="rbar">' +
@@ -719,6 +721,7 @@ function barMenuAct(act, btn) {
   if (act === "export") return doExport();
   if (act === "handoff") return openHandoff();
   if (act === "worktree") return resumeInWorktree();
+  if (act === "fanout") return fanOpen();
   if (act === "files") {
     state.showFiles = !state.showFiles;
     try { localStorage.setItem("opensession.showFiles", state.showFiles ? "1" : "0"); } catch {}
