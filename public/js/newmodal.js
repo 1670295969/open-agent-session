@@ -185,8 +185,17 @@ async function findCreated(j, tries, gap) {
 
 /* 兜底的收尾视图：会话确实建出来了，但列表还没扫到它。
    绝不能什么都不做就返回 —— 那样 #main 会一直停在「新建会话中」的草稿态，
-   输入栏不存在，用户既发不了消息也退不出去，只能刷新整页。 */
+   输入栏不存在，用户既发不了消息也退不出去，只能刷新整页。
+   🔴 自动盯梢（2026-12-07 手机端）：CLI 落盘偶发比首轮收尾晚十几秒，
+   findCreated 的 4 秒窗口不够用。这里挂一个最多 3 分钟的后台轮询，
+   扫到就自动打开并直接出输入栏，不需要用户点按钮或刷新列表；
+   手动按钮保留作为即时重试入口（原来这里 embedOpen=false，
+   点开新会话却没有输入栏，一并修正为 true）。 */
+let _stuckWatch = null;
+function stopStuckWatch() { if (_stuckWatch) { clearInterval(_stuckWatch); _stuckWatch = null; } }
+
 function showCreateStuck(j) {
+  stopStuckWatch();
   const badge = document.getElementById("livebadge");
   if (badge) {
     badge.textContent = "● 已创建 · 列表待同步";
@@ -196,35 +205,49 @@ function showCreateStuck(j) {
   // 顶部那句「首条消息跑完后自动切换」到这一步已经不准了，
   // 留着会让人以为还在跑。换成事实描述。
   const cmd = document.querySelector("#bar .cmd");
-  if (cmd) cmd.textContent = "页面内新建 · " + (j.tool || "") + " · 已创建，等待列表同步";
+  if (cmd) cmd.textContent = "页面内新建 · " + (j.tool || "") + " · 已创建，正在自动同步列表";
   const chat = document.getElementById("chat");
   if (!chat) return;
   const tip = document.createElement("div");
   tip.className = "emptyhint";
-  tip.innerHTML = '<div class="eh-title">会话已创建，但列表里还没扫到</div>' +
-    '<div class="eh-body">文件可能刚写完，多等一会儿就能扫到。<br>' +
-    'id：<code>' + esc(j.id || "(未知)") + '</code><br><br>' +
-    '点下面的按钮重新扫描；若仍不出现，用「▶ 终端恢复会话」在终端里接上。</div>';
+  tip.innerHTML = '<div class="eh-title">会话已创建，列表正在自动同步</div>' +
+    '<div class="eh-body">文件可能刚写完，扫到就会自动打开，无需刷新。<br>' +
+    'id：<code>' + esc(j.id || "(未知)") + '</code></div>';
   const btn = document.createElement("button");
   btn.className = "primary";
-  btn.textContent = "↻ 重新扫描列表";
+  btn.textContent = "↻ 立即重新扫描";
   btn.style.marginTop = "10px";
   btn.onclick = async () => {
     btn.disabled = true;
     btn.textContent = "扫描中…";
     const hit = await findCreated(j, 3, 700);
     btn.disabled = false;
-    btn.textContent = "↻ 重新扫描列表";
+    btn.textContent = "↻ 立即重新扫描";
     if (hit) {
-      state.embedOpen = false;
+      stopStuckWatch();
+      state.embedOpen = true;
       await openSession(hit);
       toast("已打开新会话");
     } else {
-      toast("仍未扫到，可点右上角 ↻ 或重启对应的 CLI 后重试");
+      toast("仍未扫到，后台会继续自动同步");
     }
   };
   tip.appendChild(btn);
   chat.appendChild(tip);
+
+  // 后台盯梢：2.5s 一次、最多 3 分钟；用户切到别的会话即停（不抢视图）
+  let ticks = 0;
+  _stuckWatch = setInterval(async () => {
+    if (++ticks > 72) return stopStuckWatch();
+    if (state.active) return stopStuckWatch();
+    const hit = await findCreated(j, 1, 0);
+    if (hit) {
+      stopStuckWatch();
+      state.embedOpen = true;
+      await openSession(hit);
+      toast("已自动打开新会话");
+    }
+  }, 2500);
 }
 
 // 首条消息跑完后，把新会话接进列表并打开；找不到就重试，最后也要给出可操作的收尾

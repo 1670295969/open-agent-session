@@ -507,6 +507,18 @@ async function restoreRun() {
     run = await (await fetch("/api/run/status?runId=" + encodeURIComponent(ctx.runId))).json();
   } catch { return; }   // 服务暂时不可达：保留标记，下次再试
   if (!run || run.gone || !run.meta) { clearRunCtx(); return; }
+
+  // 卷宗路径：手机杀页超过服务端缓冲保留期再回来，事件流已无法续播，
+  // 但后端 1 小时「身后卷宗」里还留着 created —— 直接按结果收尾：
+  // 重扫列表 + 打开新会话（带输入栏），不让用户自己刷新找那条会话。
+  if (run.tomb) {
+    clearRunCtx();
+    state.curRunId = "";
+    await loadSessions(true).catch(() => {});
+    if (run.created && !state.active) { try { await afterCreate(run.created); } catch {} }
+    else if (run.created) toast("创建回合已结束，可在左侧列表点开新会话");
+    return;
+  }
   const m = run.meta;
 
   if (m.create || m.fork) {
