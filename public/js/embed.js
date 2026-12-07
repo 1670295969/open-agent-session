@@ -706,6 +706,72 @@ async function sendEmbed() {
   else toast("「" + owner.title + "」已回复，切回该会话可查看");
 }
 
+/* ---- 关闭原有对话并接管 ----
+   会话被别的 agent 进程（VSCode 插件 / 另一终端的 CLI）占着时，页面内发消息
+   「发了不显示」——对方独占会话文件。这里给一条主动清场路径：
+   查占用 → 列出进程让用户确认 → 结束占用（连同本页面体系在跑的该会话回合）
+   → 重扫列表拿最新状态 → 直接打开页面内输入栏。全程免刷新、免去那边手动关。 */
+async function resumeTakeover() {
+  const s = state.active;
+  if (!s) return toast("先打开一个会话");
+  if (state.embedBusy || state.creating) return toast("当前有消息在跑，先等这一轮结束");
+  let h;
+  try {
+    h = await (await fetch("/api/session/holders?file=" + encodeURIComponent(s.file || "") +
+      "&tool=" + encodeURIComponent(s.tool) + "&id=" + encodeURIComponent(s.id || ""))).json();
+  } catch (e) { return toast("查询占用失败: " + (e.message || e)); }
+  if (h.error) return toast("查询占用失败: " + h.error);
+
+  const holders = h.holders || [];
+  let closeNote = "";
+  if (holders.length) {
+    // 破坏性操作必须过用户确认：写清楚要杀哪些进程（pid + 命令名）
+    const who = holders.map((x) => "· " + x.cmd + "（pid " + x.pid + "）").join("\n");
+    const okc = confirm("该会话正被下面 " + holders.length + " 个进程占用：\n\n" + who +
+      "\n\n确认关闭它们？那边的未保存上下文会丢失（会话文件本身不动），" +
+      "关闭后本页立即接着聊。");
+    if (!okc) return;
+    let r;
+    try {
+      r = await (await fetch("/api/session/close", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: s.file, tool: s.tool, id: s.id }),
+      })).json();
+    } catch (e) { return toast("关闭失败: " + (e.message || e)); }
+    if (!r.ok) return toast("关闭失败: " + (r.error || "未知错误"));
+    const stuck = (r.killed || []).filter((k) => k.how === "stuck");
+    if (stuck.length) return toast("这些进程杀不掉（可能权限不足）: " + stuck.map((k) => k.pid).join("、"));
+    closeNote = (r.killed || []).length + " 个占用进程已结束";
+    if (r.stoppedRuns) closeNote += "，" + r.stoppedRuns + " 个页面内回合已停止";
+  } else if (h.selfRuns) {
+    // 没有外部占用，但本页面体系（可能另一设备）在跑该会话回合 —— 一并停掉再接管
+    const okc = confirm("该会话有 " + h.selfRuns + " 个页面内回合正在运行（可能是另一台设备）。\n\n" +
+      "确认停止它们并在本页接管？");
+    if (!okc) return;
+    try {
+      const r = await (await fetch("/api/session/close", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: s.file, tool: s.tool, id: s.id }),
+      })).json();
+      closeNote = r.stoppedRuns + " 个回合已停止";
+    } catch (e) { return toast("停止失败: " + (e.message || e)); }
+  }
+
+  // 清场完成 → 重扫列表（那边进程退出前可能又写了消息，active 要用最新元数据），
+  // 再按 file 找回会话打开；找不到（罕见：被别的接管改了名）退回用原对象。
+  toast(closeNote || "没有被占用，直接接管");
+  try {
+    state.sessions = await (await fetch("/api/sessions?force=1")).json();
+    renderList();
+    updateStats();
+  } catch {}
+  const fresh = (state.sessions || []).find((x) => x.file === s.file) || s;
+  state.embedOpen = true;
+  await openSession(fresh);
+  const ta = document.getElementById("embed-input");
+  if (ta) ta.focus();
+}
+
 /* ---- 分身继续（fork）----
    从当前会话分叉一个新会话再聊，原会话不动。后端三家 CLI 都是原生 fork
    （见 lib/embed/adapters/），新会话通过 created 事件回带 id/file，

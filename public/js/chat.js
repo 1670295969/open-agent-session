@@ -404,7 +404,7 @@ function renderChat() {
       (state.showFiles ? "✕ 收起文件改动面板" : "🗂 查看改动的文件") + '</button>',
     '<button data-act="reload" onclick="barMenuAct(\'reload\',this)">↻ 刷新本会话</button>',
     '<button data-act="copy" onclick="barMenuAct(\'copy\',this)">⧉ 复制恢复命令</button>',
-    '<button data-act="handoff" onclick="barMenuAct(\'handoff\',this)">🤝 移交给其他 Agent</button>',
+    '<button data-act="handoff" onclick="barMenuAct(\'handoff\',this)">🤝 在其他 Agent / 群组恢复</button>',
     '<button data-act="worktree" onclick="barMenuAct(\'worktree\',this)">🌳 在新 worktree 恢复</button>',
     '<button data-act="fanout" onclick="barMenuAct(\'fanout\',this)">⚡ Fan-out 并行对比</button>',
     '<button data-act="export" onclick="barMenuAct(\'export\',this)">⤓ 导出 Markdown</button>',
@@ -413,6 +413,12 @@ function renderChat() {
     isEmbeddable(s)
       ? '<button data-act="embed" onclick="barMenuAct(\'embed\',this)">' +
           (embedOn ? "✕ 关闭页面内会话" : "💻 页面内继续对话") + '</button>' : "",
+    // 关闭原会话并接管：会话被 VSCode/别的终端进程占着时，页面内发消息会
+    // 「发了不显示」（对方独占文件）。这个入口 = 查占用 → 用户确认 →
+    // 结束占用进程（连同本页面体系在跑的该会话回合）→ 直接打开页面内输入栏。
+    // 没有被占用时等效「页面内继续对话」，一个入口两种情况都管。
+    isEmbeddable(s) && (s.file || s.id)
+      ? '<button data-act="closeresume" onclick="barMenuAct(\'closeresume\',this)">⚡ 关闭原有对话并接管</button>' : "",
     // 分身继续（fork）：从当前进度复制出一个新会话再聊，原会话一个字节不动。
     // claude --fork-session / codex exec fork / pi --fork 都是 CLI 原生能力（实测）；
     // dsh 没有 fork 选项，hermes 只读，两者不显示。
@@ -758,6 +764,7 @@ function barMenuAct(act, btn) {
     return;
   }
   if (act === "fork") return forkInPage();
+  if (act === "closeresume") return resumeTakeover();
   if (act === "takeover") {
     const s = state.active || {};
     // dsh 的恢复 id 是带 session- 前缀的目录名（与扫描器 id 一致），

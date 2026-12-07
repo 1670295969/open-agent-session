@@ -261,13 +261,20 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-/* ===================== 会话移交 modal ===================== */
-const ho = { data: null, sel: null };
+/* ===================== 会话移交 modal =====================
+   三条恢复路径（不止复制命令）：
+   ① 页面内续接 —— 用目标 agent 直接新建会话并把简报当第一句发（走 runEmbedStream
+      create 模式，跑完 afterCreate 自动切过去，全程免刷新）
+   ② 带原会话进群组 —— addMember 绑定原 session，群聊首条消息就是 resume，
+      agent 记得自己聊过的一切（见 lib/groupchat/engine.js addMember）
+   ③ 终端命令 —— 老路径，复制命令去终端粘贴简报 */
+const ho = { data: null, sel: null, rooms: null, busy: false };
+const HO_PAGE_TOOLS = ["claude", "codex", "pi", "dsh"];
 
 async function openHandoff() {
   const s = state.active;
   if (!s) { toast("先打开一个会话"); return; }
-  ho.data = null; ho.sel = null;
+  ho.data = null; ho.sel = null; ho.rooms = null; ho.busy = false;
   const m = document.getElementById("handoffmodal");
   m.classList.add("show");
   m.innerHTML = '<div class="hbox"><h3>🤝 移交给其他 Agent</h3>' +
@@ -289,33 +296,142 @@ async function openHandoff() {
   }
   ho.data = d;
   const targets = Object.keys(d.commands);
-  ho.sel = targets[0] || null;
+  ho.sel = targets.find((t) => HO_PAGE_TOOLS.includes(t)) || targets[0] || null;
   renderHandoff();
+  // 房间列表后台预取：进群区块要等它，先取着，点开区块时多半已就位
+  hoRooms().catch(() => {});
+}
+
+async function hoRooms() {
+  if (ho.rooms) return ho.rooms;
+  ho.rooms = await rmFetch("/api/rooms");
+  renderHandoff();
+  return ho.rooms;
 }
 
 function renderHandoff() {
   const d = ho.data, m = document.getElementById("handoffmodal");
   if (!d) return;
+  const src = d.meta.source;
   const tabs = Object.keys(d.commands).map((t) =>
     '<button data-t="' + escAttr(t) + '" class="' + (ho.sel === t ? "on" : "") +
       '" onclick="hoPick(\'' + escAttr(t) + '\')">' + esc(TOOL_LABELS[t] || t) + '</button>').join("");
   const sel = ho.sel && d.commands[ho.sel];
+  const canPage = !!(ho.sel && HO_PAGE_TOOLS.includes(ho.sel) && ho.sel !== src);
+  const pageBtn = canPage
+    ? '<button class="primary" ' + (ho.busy ? "disabled" : "") + ' onclick="hoResumeInPage()">' +
+        (ho.busy ? "启动中…" : "🚀 页面内用 " + esc(TOOL_LABELS[ho.sel] || ho.sel) + " 直接续接") + '</button>'
+    : "";
   const cmdrow = sel ? ('<div class="ho-cmdrow"><div class="ho-cmd">' +
     cmdPrompt() + " " + esc(sel.cmd) + '</div>' +
     '<button class="todo-btn" onclick="copyText(' + JSON.stringify(sel.cmd) + ',\'已复制命令\')">⧉ 复制命令</button></div>') : "";
+  // 群组区块：源会话可「带原历史」加进任意群聊房间
+  let roomblk = "";
+  if (src !== "hermes") {
+    const list = ho.rooms;
+    const inner = !list
+      ? '<button class="todo-btn" onclick="hoRooms()">👥 加载群组列表</button>'
+      : !list.length
+        ? '<span class="ho-sub">还没有群聊房间，先到「群组」建一个</span>'
+        : list.slice(0, 8).map((r) =>
+            '<button class="todo-btn" ' + (ho.busy ? "disabled" : "") + ' title="把本会话（含已聊过的历史）作为成员加入" ' +
+            'onclick="hoJoinRoom(\'' + escAttr(r.id) + '\')">➕ ' + esc(r.title) +
+            '（' + ((r.members || []).length) + ' 员）</button>').join("");
+    roomblk = '<div class="ho-sub" style="margin:8px 0 4px">👥 在 agent 群组里恢复（绑定原会话，成员保留完整记忆）</div>' +
+      '<div class="ho-tabs">' + inner + "</div>";
+  }
   m.innerHTML = '<div class="hbox">' +
-    '<h3>🤝 移交给其他 Agent</h3>' +
-    '<div class="ho-sub">来源：' + esc(TOOL_LABELS[d.meta.source] || d.meta.source) +
+    '<h3>🤝 恢复对话到其他 Agent / 群组</h3>' +
+    '<div class="ho-sub">来源：' + esc(TOOL_LABELS[src] || src) +
       ' · ' + d.meta.turns + ' 轮对话 · ' + d.meta.files + ' 个相关文件 · 简报 ' + d.meta.chars + ' 字</div>' +
-    '<label style="font-size:13px;color:var(--dim)">目标 Agent（会给出对应启动命令，进入后粘贴简报即可续接）</label>' +
+    '<label style="font-size:13px;color:var(--dim)">目标 Agent（🚀 = 页面内直接开聊；复制命令 = 去终端自己起）</label>' +
     '<div class="ho-tabs">' + (tabs || '<span class="ho-sub">无可移交目标工具</span>') + '</div>' +
+    (pageBtn ? '<div style="margin:6px 0">' + pageBtn + "</div>" : "") +
     cmdrow +
-    '<div class="ho-sub" style="margin:6px 0">▼ 交接简报（复制到剪贴板，粘贴给目标 Agent）</div>' +
+    roomblk +
+    '<div class="ho-sub" style="margin:6px 0">▼ 交接简报（跨 Agent 靠它续接，复制后粘贴给目标 Agent）</div>' +
     '<textarea class="ho-text" readonly spellcheck="false">' + esc(d.briefing) + '</textarea>' +
     '<div class="ho-foot">' +
       '<button onclick="copyText(' + JSON.stringify(d.briefing) + ',\'已复制交接简报\')">⧉ 复制简报</button>' +
       '<button class="primary" onclick="closeHandoff()">关闭</button>' +
     '</div></div>';
+}
+
+/* 页面内跨 agent 续接：目标 CLI 新会话 + 简报作为第一条消息。
+   和 createInPage 同一条流（runEmbedStream create 模式），差别只在
+   cwd 沿用源会话目录、消息是简报全文。 */
+async function hoResumeInPage() {
+  const d = ho.data, s = state.active;
+  if (!d || !ho.sel || ho.busy) return;
+  if (state.embedBusy || state.creating) return toast("当前有消息在跑，先等这一轮结束");
+  ho.busy = true; renderHandoff();
+  const target = ho.sel, briefing = d.briefing;
+  closeHandoff();
+  state.creating = true;
+  state.active = null;
+  state.msgs = [];
+  state.embedOpen = false;
+  renderList();
+  const bar = '<div id="bar"><div class="info">' +
+      '<div class="cwd">📁 ' + esc((s && s.cwd) || "") +
+        '<span id="livebadge" style="display:inline-flex">移交中</span></div>' +
+      '<div class="cmd">' + esc("🤝 从「" + ((s && s.title) || (s && s.tool) || "") + "」移交给 " + target) +
+      " · 首条消息跑完后自动切换</div></div></div>";
+  $("#main").innerHTML = bar + '<div id="chat"></div>';
+  appendLiveMsg("user", "（交接简报 " + briefing.length + " 字 —— 展开看全文）\n\n" +
+    briefing.slice(0, 200) + "…");
+  const bubble = appendLiveMsg("assistant", "目标会话创建中，请稍候…", "");
+  let created = null, failed = "";
+  try {
+    const r = await runEmbedStream({ create: true, tool: target, cwd: (s && s.cwd) || "", message: briefing },
+      bubble, (c) => {
+        created = c;
+        const badge = document.getElementById("livebadge");
+        if (badge && c.id) badge.textContent = "● 已落盘 " + String(c.id).slice(-8);
+      });
+    created = r.created || created;
+    if (r.errs && r.errs.length && !failed) failed = r.errs[0];
+  } catch (e) {
+    failed = String(e.message || e);
+    appendLiveMsg("assistant", "⚠ 移交失败: " + failed, "errmsg");
+  } finally {
+    state.creating = false;
+    ho.busy = false;
+  }
+  if (created) return afterCreate(created);
+  const badge = document.getElementById("livebadge");
+  if (badge) { badge.textContent = "● 未移交"; badge.style.background = "#5c1d1d"; badge.style.color = "#fca5a5"; }
+  if (!failed) appendLiveMsg("assistant", "⚠ 没有拿到新会话 id，原会话未受影响。简报可先复制，去终端手动续接。", "errmsg");
+  try {
+    state.sessions = await (await fetch("/api/sessions?force=1")).json();
+    renderList(); updateStats();
+  } catch {}
+}
+
+/* 带原会话进群：名字默认用会话标题（房间成员名去空格）。
+   session 直接绑原会话 —— 群里 @它 说话时是 resume，不是 create。 */
+async function hoJoinRoom(rid) {
+  const s = state.active;
+  if (!s || ho.busy) return;
+  if (!s.id && !s.file) return toast("该会话缺少 id/文件，无法绑定");
+  ho.busy = true; renderHandoff();
+  const defName = String(s.title || (s.id || "").slice(0, 8) || s.tool).replace(/\s+/g, "").slice(0, 16);
+  const name = prompt("它在群里的称呼（群成员互相 @ 用这个名字）：", defName);
+  if (!name) { ho.busy = false; renderHandoff(); return; }
+  try {
+    await rmFetch("/api/room/member", {
+      method: "POST",
+      body: JSON.stringify({ id: rid, act: "add", name: name.trim(), tool: s.tool,
+        session: { tool: s.tool, id: s.id || "", file: s.file || "", cwd: s.cwd || "" } }),
+    });
+    closeHandoff();
+    rmOpen();
+    setTimeout(() => rmEnter(rid), 60);
+    toast("已带原会话加入群组，@它 即从历史继续");
+  } catch (e) {
+    toast("进群失败: " + (e.message || e));
+    ho.busy = false; renderHandoff();
+  }
 }
 
 function hoPick(t) { ho.sel = t; renderHandoff(); }
