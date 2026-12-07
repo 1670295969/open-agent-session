@@ -264,10 +264,15 @@ function setTypeFilter(tool) {
   else renderList();
 }
 
-async function loadSessions() {
+async function loadSessions(fresh) {
+  // 首屏在数据到达前先铺骨架屏：#list 初始是空的，不加这行用户点开 App 会先
+  // 看到一片空白（旧数据没来时连「无匹配」都没有），几秒后才突然蹦出列表。
+  if (!state.listLoaded) renderSkeleton();
   let failed = null;
   try {
-    const r = await fetch("/api/sessions?force=1");
+    // 默认不吃 force：后端是 SWR 缓存（过期先回旧数据+后台刷新），首屏秒出；
+    // 手动刷新按钮传 fresh=true 强制全量重扫，保证「刷新」真的扫一遍磁盘。
+    const r = await fetch("/api/sessions" + (fresh ? "?force=1" : ""));
     state.sessions = await r.json();
   } catch (e) {
     failed = e;
@@ -287,7 +292,7 @@ async function refreshAll(btn) {
   if (btn) { btn.classList.add("spin"); btn.disabled = true; }
   const prev = state.active;
   try {
-    await loadSessions();
+    await loadSessions(true);
     if (prev) {
       // 会话可能已被外部删除
       const still = state.sessions.find((s) => s.file === prev.file);
