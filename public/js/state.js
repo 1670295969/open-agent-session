@@ -12,6 +12,8 @@ const state = {
   loadErr: "",       // 主 pane 加载错误文案
   embedBusy: false,
   embedOpen: false,
+  // 当前页面内回合的服务端 runId（断线重连 / 刷新后接回用，见 embed.js restoreRun）
+  curRunId: "",
   creating: false,   // 页面内新建会话是否在进行中（并发创建会互相覆盖界面）
   modelCatalog: null,
   selModel: "",

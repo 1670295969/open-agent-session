@@ -31,6 +31,7 @@ function inputBarHtml(embedOn) {
         '<div class="ddlist" id="dd-effort-list"></div>' +
       '</div></div>' +
     '<button class="primary" id="embed-send" onclick="sendEmbed()">发送</button>' +
+    '<button id="embed-stop" onclick="stopEmbed()" title="终止正在运行的回合（断线不会终止，只有这里会）" style="display:none">⏹</button>' +
     '<div id="embed-queue"></div>' +
   '</div>';
 }
@@ -313,22 +314,24 @@ function settleThink(bubble, think) {
   if (!box.dataset.touched) box.open = false;
 }
 
-/* 跑一条 /api/embed 的 SSE 流，把增量写进 bubble。
-   返回 { live, think, created, errs }：live 是累计正文，think 是累计思考，
-   created 是新建会话成功后后端回的 { tool, id, file }（恢复模式恒为 null），
-   errs 是后端发过的错误文案（用于收尾叙述）。
-   抽成函数是因为「页面内恢复」和「页面内新建」走的是同一条流，
-   差别只在于消息发送前/后怎么处理，不必复制一遍 reader 循环。 */
-async function runEmbedStream(body, bubble, onCreated) {
-  let live = "", think = "", created = null;
-  const errs = [];
-  const r = await fetch("/api/embed", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!r.body) throw new Error("HTTP " + r.status);
+/* ---- 可断线重连的 SSE 流（2026-12-07 手机端事故后重构）----
+   服务端回合已和连接解耦（lib/embed/runs.js）：断线不再杀 agent。
+   前端对应地不再把「流断了」当失败：只要拿到过 runId，就用
+   /api/run/attach?runId=&since= 续播，seq 去重不重不漏。
+   手机切后台 / 锁屏 / VPN 抖动 / 刷新页面，都不再丢半截回复，
+   也不再丢 created 事件（新建会话不回列表的根因）。
+   runId 同时写进 localStorage：整页刷新后 boot 能接回还在跑的回合。 */
+const RUNCTX_KEY = "opensession.runctx";
+function saveRunCtx(o) { try { localStorage.setItem(RUNCTX_KEY, JSON.stringify(o)); } catch {} }
+function loadRunCtx() { try { return JSON.parse(localStorage.getItem(RUNCTX_KEY) || "null"); } catch { return null; } }
+function clearRunCtx() { try { localStorage.removeItem(RUNCTX_KEY); } catch {} }
 
+/* 读一条流并把增量写进 bubble，累计进 st。
+   返回 true = 收到 done 正常收尾；false = 流被掐断（连接断，回合还活着）。
+   非 SSE 响应（400/404 JSON）与 fetch 网络错误都 throw，由 drive 层决定是否重连。 */
+async function consumeStream(url, init, st, bubble, onCreated) {
+  const r = await fetch(url, init);
+  if (!r.body) throw new Error("HTTP " + r.status);
   // 正常是 200 + text/event-stream。请求体不合法等异常走的是 JSON 分支
   // （router 的 catch 返回 500 JSON），此时绝不能当 SSE 读——那样一个字节都
   // 匹配不上 `data: `，界面会安静地什么都没有，用户以为点了没反应。
@@ -345,6 +348,7 @@ async function runEmbedStream(body, bubble, onCreated) {
   const reader = r.body.getReader();
   const dec = new TextDecoder();
   let buf = "";
+  let gotDone = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -357,36 +361,170 @@ async function runEmbedStream(body, bubble, onCreated) {
       if (!chunk.startsWith("data: ")) continue;
       let o;
       try { o = JSON.parse(chunk.slice(6)); } catch { continue; }
-      if (o.t === "delta") {
-        live += o.s;
+      if (o.seq) st.seq = o.seq;   // 水位：重连时告诉服务端从哪续
+      if (o.t === "run") {
+        st.runId = o.runId;
+        state.curRunId = o.runId;
+        saveRunCtx({ runId: o.runId, savedAt: Date.now() });
+      } else if (o.t === "delta") {
+        st.live += o.s;
         // 用户可能在流没跑完时切到别的会话，此时 bubble 已不在文档里，
         // 再写只是改一个游离节点；滚动也无意义。
-        if (bubble && bubble.isConnected) { bubble.textContent = live; scrollChatBottom(); }
+        if (bubble && bubble.isConnected) { bubble.textContent = st.live; scrollChatBottom(); }
       } else if (o.t === "think") {
-        think += o.s;
+        st.think += o.s;
         if (bubble && bubble.isConnected) {
-          const tb = ensureThinkBox(bubble, live);
+          const tb = ensureThinkBox(bubble, st.live);
           if (tb) {
-            tb.textContent = think;
+            tb.textContent = st.think;
             // 滚思考块内部，而不是把整页滚到思考末尾 —— 否则正文会被顶出视野
             tb.scrollTop = tb.scrollHeight;
             const meta = tb.parentElement && tb.parentElement.querySelector(".tmeta");
-            if (meta) meta.textContent = thinkSize(think.length);
+            if (meta) meta.textContent = thinkSize(st.think.length);
             scrollChatBottom();
           }
         }
       } else if (o.t === "err") {
-        errs.push(String(o.s));
+        st.errs.push(String(o.s));
         // 同理：不能往「当前」#chat 里塞上一个会话的错误，那会张冠李戴
         if (!bubble || bubble.isConnected) appendLiveMsg("assistant", "⚠ " + o.s, "errmsg");
       } else if (o.t === "created") {
-        created = { tool: o.tool, id: o.id, file: o.file };
-        if (onCreated) onCreated(created);
+        st.created = { tool: o.tool, id: o.id, file: o.file };
+        if (onCreated) onCreated(st.created);
+      } else if (o.t === "done") {
+        gotDone = true;
+      } else if (o.t === "trunc") {
+        // 服务端事件缓冲超限（超长正文才会碰到）：断线期间这段增量补不回来了
+        if (!bubble || bubble.isConnected) {
+          appendLiveMsg("assistant", "⚠ 断线期间的部分增量过长未能补发，最终结果以会话文件为准", "errmsg");
+        }
       }
     }
   }
-  settleThink(bubble, think);
-  return { live, think, created, errs };
+  return gotDone;
+}
+
+/* 驱动层：断流就重连，直到 done 或明确失败。
+   - 还没拿到 runId 就断 → 请求本身没建立（服务没起 / 参数被拒），照旧抛错；
+   - 拿到过 runId → 回合在服务端独立活着，attach 续播；
+   - attach 回 404（run 已过期被清除）→ 抛错收尾；
+   - 重连窗口 12 分钟（略长于服务端 10 分钟回合超时，保证总能等到终态）。 */
+async function driveEmbedStream(firstUrl, firstInit, st, bubble, onCreated) {
+  const deadline = Date.now() + 12 * 60 * 1000;
+  let url = firstUrl, init = firstInit;
+  for (;;) {
+    let gotDone = false, err = null;
+    try { gotDone = await consumeStream(url, init, st, bubble, onCreated); }
+    catch (e) { err = e; }
+    if (gotDone) { clearRunCtx(); state.curRunId = ""; return; }
+    if (!st.runId) throw err || new Error("流意外结束");
+    if (err && /HTTP 404/.test(String(err.message || err))) throw err;
+    if (Date.now() > deadline) throw err || new Error("重连超时");
+    await new Promise((r) => setTimeout(r, 1000));
+    url = "/api/run/attach?runId=" + encodeURIComponent(st.runId) + "&since=" + st.seq;
+    init = { method: "GET" };
+  }
+}
+
+/* 跑一条页面内回合流，把增量写进 bubble。
+   返回 { live, think, created, errs }：live 是累计正文，think 是累计思考，
+   created 是新建会话成功后后端回的 { tool, id, file }（恢复模式恒为 null），
+   errs 是后端发过的错误文案（用于收尾叙述）。
+   抽成函数是因为「页面内恢复」和「页面内新建」走的是同一条流，
+   差别只在于消息发送前/后怎么处理，不必复制一遍 reader 循环。 */
+async function runEmbedStream(body, bubble, onCreated) {
+  const st = { live: "", think: "", created: null, errs: [], runId: "", seq: 0 };
+  state.curRunId = "";
+  await driveEmbedStream(
+    "/api/embed",
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    st, bubble, onCreated);
+  settleThink(bubble, st.think);
+  return { live: st.live, think: st.think, created: st.created, errs: st.errs };
+}
+
+/* 手动停止当前回合：唯一的终止入口（断线不再杀进程，要停就明确点 ⏹）。
+   服务端 kill 子进程后会推 err（「用户手动停止」）+ done，流自然收尾。 */
+async function stopEmbed() {
+  if (!state.curRunId) return toast("当前没有可停止的回合");
+  try {
+    await fetch("/api/run/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runId: state.curRunId }),
+    });
+    toast("已请求停止");
+  } catch (e) { toast("停止请求失败: " + e); }
+}
+
+/* 整页刷新 / 手机恢复后接回还在服务端跑的回合（boot 在列表加载后调用）。
+   status 说 run 没了就清标记；还在跑（或刚结束不久）就按 meta 重建视图，
+   attach since=0 全量重放缓冲事件 —— 正文、思考、created 一个不丢。 */
+async function restoreRun() {
+  const ctx = loadRunCtx();
+  if (!ctx || !ctx.runId) return;
+  let run = null;
+  try {
+    run = await (await fetch("/api/run/status?runId=" + encodeURIComponent(ctx.runId))).json();
+  } catch { return; }   // 服务暂时不可达：保留标记，下次再试
+  if (!run || run.gone || !run.meta) { clearRunCtx(); return; }
+  const m = run.meta;
+
+  if (m.create || m.fork) {
+    appendNewChat({ cwd: m.cwd, tool: m.tool, message: m.message });
+    if (m.fork) {
+      const cmd = document.querySelector("#bar .cmd");
+      if (cmd) cmd.textContent = "🍴 分身继续 · " + m.tool + " · 已接回后台运行中的回合";
+    }
+  } else {
+    // 恢复模式：active 先按 meta 搭一个够用的壳（file/tool/id/cwd），
+    // 回合跑完再从磁盘重载正文 —— 与 sendEmbed 的收尾一致。
+    state.active = {
+      tool: m.tool, id: m.id, file: m.file, cwd: m.cwd,
+      title: String(m.file || "").split(/[\\/]/).pop(),
+    };
+    state.msgs = [];
+    state.embedOpen = true;
+    renderList();
+    const bar = '<div id="bar"><div class="info">' +
+        '<div class="cwd">📁 ' + esc(m.cwd || "") +
+          '<span id="livebadge" style="display:inline-flex">重连接续中</span></div>' +
+        '<div class="cmd">' + esc("页面内继续 · " + m.tool) +
+        " · 已接回后台运行中的回合</div></div></div>";
+    $("#main").innerHTML = bar + '<div id="chat"></div>';
+    if (m.message) appendLiveMsg("user", m.message);
+  }
+  const bubble = appendLiveMsg("assistant", "思考中…", "");
+  const st = { live: "", think: "", created: null, errs: [], runId: ctx.runId, seq: 0 };
+  state.curRunId = ctx.runId;
+  // 续播期间同样置 busy：否则用户此刻发消息会并发第二个 /api/embed 回合，
+  // 两个流往同一个会话文件里写，界面就串台了（与 sendEmbed 的互斥一致）。
+  setEmbedBusy(true);
+  try {
+    await driveEmbedStream(
+      "/api/run/attach?runId=" + encodeURIComponent(ctx.runId) + "&since=0",
+      { method: "GET" }, st, bubble, (c) => {
+        const badge = document.getElementById("livebadge");
+        if (badge && c.id) badge.textContent = "● 已落盘 " + String(c.id).slice(-8);
+      });
+  } catch (e) {
+    if (bubble && bubble.isConnected) {
+      appendLiveMsg("assistant", "⚠ 续播失败: " + (e.message || e), "errmsg");
+    }
+  }
+  setEmbedBusy(false);
+  if (bubble && bubble.isConnected) markSettled(bubble);
+  if (st.live && bubble && bubble.isConnected && !state.mdOff) {
+    bubble.innerHTML = mdToHtml(st.live);
+    bubble.classList.remove("raw");
+  }
+  if (st.created) return afterCreate(st.created);
+  if (!st.live && !st.think) {
+    const wrap = bubble && bubble.parentElement;
+    if (wrap) wrap.remove();
+  }
+  clearRunCtx();
+  if (state.active && state.active.file) openSession(state.active);
 }
 
 
@@ -402,6 +540,9 @@ function setEmbedBusy(busy) {
   if (btn) { btn.disabled = false; btn.textContent = busy ? "排队" : "发送"; }
   if (mdd) mdd.style.pointerEvents = busy ? "none" : "";
   if (edd) edd.style.pointerEvents = busy ? "none" : "";
+  // ⏹ 只在有活动回合时出现（busy 或有 curRunId）。断线重连恢复现场也要能停。
+  const sb = document.getElementById("embed-stop");
+  if (sb) sb.style.display = (busy || state.curRunId) ? "" : "none";
   if (!busy) { if (ta) ta.focus(); drainQueue(); }
   renderQueue();
 }

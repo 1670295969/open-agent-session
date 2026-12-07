@@ -261,7 +261,11 @@ function boot() {
   bindSearch();
   bindTypeChips();
   bindNewModal();
-  loadSessions().catch((e) => {
+  loadSessions().then(() => {
+    // 列表就位后再尝试接回后台运行中的回合（刷新/手机恢复场景）：
+    // restoreRun 结束后可能要 openSession 新会话，列表必须先有它。
+    restoreRun().catch(() => {});
+  }).catch((e) => {
     console.error(e);
     toast("加载会话列表失败: " + e);
   });
