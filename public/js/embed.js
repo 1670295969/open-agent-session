@@ -4,6 +4,18 @@
 // hermes 会话是只读存储，不支持页面内恢复
 function isEmbeddable(s) { return !!s && s.tool !== "hermes"; }
 
+/* 分身继续（fork）：从当前进度复制一个新会话再聊，原会话不动。
+   三家 CLI 都有原生 fork（实测 2026-12-07）：
+     claude --resume <id> --fork-session
+     codex  exec fork <id> -
+     pi     --fork <file> -p
+   dsh 没有 fork 选项，hermes 只读，都不显示该菜单项。
+   claude / codex 靠 id 定位原会话，pi 靠文件路径——缺哪个都没得分。 */
+function canFork(s) {
+  if (!s || s.tool === "hermes" || s.tool === "dsh") return false;
+  return s.tool === "pi" ? !!s.file : !!s.id;
+}
+
 function inputBarHtml(embedOn) {
   return '<div id="inputbar" class="' + (embedOn ? "show" : "") + '">' +
     '<textarea id="embed-input" placeholder="继续此会话…" ' +
@@ -498,6 +510,87 @@ async function sendEmbed() {
   // 但要告诉他回复落在哪个会话里，不然他以为没发出去。
   if (state.active && state.active.file === owner.file) openSession(state.active);
   else toast("「" + owner.title + "」已回复，切回该会话可查看");
+}
+
+/* ---- 分身继续（fork）----
+   从当前会话分叉一个新会话再聊，原会话不动。后端三家 CLI 都是原生 fork
+   （见 lib/embed/adapters/），新会话通过 created 事件回带 id/file，
+   跑完交给 afterCreate 切过去 —— 和页面内新建共用同一条收尾路径。 */
+async function forkInPage() {
+  const s = state.active;
+  if (!s || !canFork(s)) return toast("这个会话无法分身（缺少 id 或该工具不支持 fork）");
+  const first = prompt("分身继续：\n从「" + (s.title || s.id || "") + "」的当前进度" +
+    "复制一个新会话，并发送下面这条消息作为分叉后的第一句。\n（原会话保持不变）", "");
+  if (first === null) return;
+  const message = first.trim();
+  if (!message) return toast("分叉后的第一句不能为空");
+  if (state.embedBusy || state.creating) return toast("当前有消息在跑，先等这一轮结束");
+
+  state.creating = true;
+  state.active = null;
+  state.msgs = [];
+  state.embedOpen = false;
+  renderList();
+  const bar = '<div id="bar"><div class="info">' +
+      '<div class="cwd">📁 ' + esc(s.cwd || "") +
+        '<span id="livebadge" style="display:inline-flex">分身中</span></div>' +
+      '<div class="cmd">' + esc("🍴 分身自「" + (s.title || s.id || "") + "」 · " + s.tool) +
+      " · 首条消息跑完后自动切换</div></div></div>";
+  $("#main").innerHTML = bar + '<div id="chat"></div>';
+  appendLiveMsg("user", message);
+  const bubble = appendLiveMsg("assistant", "思考中…", "");
+
+  let live = "", think = "", created = null, failed = "";
+  try {
+    let r;
+    try {
+      r = await runEmbedStream({
+        fork: true, tool: s.tool, id: s.id, file: s.file, cwd: s.cwd, message,
+        model: state.selModel, effort: state.selEffort,
+      }, bubble, (c) => {
+        created = c;
+        const badge = document.getElementById("livebadge");
+        if (badge) badge.textContent = "● 已落盘 " + String(c.id || "").slice(-8);
+      });
+      live = r.live;
+      think = r.think || "";
+      created = r.created || created;
+      if (r.errs && r.errs.length && !failed) failed = r.errs[0];
+    } catch (e) {
+      failed = String(e.message || e);
+      appendLiveMsg("assistant", "⚠ 分身失败: " + failed, "errmsg");
+    }
+  } finally {
+    state.creating = false;
+  }
+
+  if (bubble && bubble.isConnected) markSettled(bubble);
+  if (!live && think && bubble && bubble.isConnected) bubble.remove();
+  else if (!live && !think && bubble) {
+    const wrap = bubble.parentElement;
+    if (wrap) wrap.remove();
+  }
+  if (live && bubble && bubble.isConnected && !state.mdOff) {
+    bubble.innerHTML = mdToHtml(live);
+    bubble.classList.remove("raw");
+  }
+
+  if (created) return afterCreate(created);
+
+  // 没拿到新会话：给出明确收尾，别停在「分身中」假状态
+  const badge = document.getElementById("livebadge");
+  if (badge) {
+    badge.textContent = "● 未分身";
+    badge.style.background = "#5c1d1d";
+    badge.style.color = "#fca5a5";
+  }
+  if (!failed) appendLiveMsg("assistant", "⚠ 分叉没有返回新会话 id（" + s.tool +
+    " 的 fork 可能失败），原会话未受影响。可在终端里手动 fork。", "errmsg");
+  try {
+    state.sessions = await (await fetch("/api/sessions?force=1")).json();
+    renderList();
+    updateStats();
+  } catch {}
 }
 
 /* ---- 页面内新建会话：不弹终端，直接在本页跑第一条消息 ---- */

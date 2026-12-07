@@ -403,6 +403,12 @@ function renderChat() {
     isEmbeddable(s)
       ? '<button data-act="embed" onclick="barMenuAct(\'embed\',this)">' +
           (embedOn ? "✕ 关闭页面内会话" : "💻 页面内继续对话") + '</button>' : "",
+    // 分身继续（fork）：从当前进度复制出一个新会话再聊，原会话一个字节不动。
+    // claude --fork-session / codex exec fork / pi --fork 都是 CLI 原生能力（实测）；
+    // dsh 没有 fork 选项，hermes 只读，两者不显示。
+    // 典型用途：会话被 VSCode/别的终端占用时，绕开独占继续往前聊。
+    canFork(s)
+      ? '<button data-act="fork" onclick="barMenuAct(\'fork\',this)">🍴 分身继续</button>' : "",
     // 接管到飞书：复制「接管 <tool>:<id>」指令，粘到飞书/Lark 群里对机器人发，
     // 这个会话就被投影成房间遥控器（botmux 式）。hermes 只读存储接不了，不显示。
     isEmbeddable(s) && (s.id || s.file)
@@ -741,6 +747,7 @@ function barMenuAct(act, btn) {
     if (btn) btn.textContent = state.embedOpen ? "✕ 关闭页面内会话" : "💻 页面内继续对话";
     return;
   }
+  if (act === "fork") return forkInPage();
   if (act === "takeover") {
     const s = state.active || {};
     // dsh 的恢复 id 是带 session- 前缀的目录名（与扫描器 id 一致），
