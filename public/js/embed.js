@@ -326,6 +326,45 @@ function saveRunCtx(o) { try { localStorage.setItem(RUNCTX_KEY, JSON.stringify(o
 function loadRunCtx() { try { return JSON.parse(localStorage.getItem(RUNCTX_KEY) || "null"); } catch { return null; } }
 function clearRunCtx() { try { localStorage.removeItem(RUNCTX_KEY); } catch {} }
 
+/* ---- 「创建中」侧栏占位（2026-12-07）----
+   页面内新建/分身从发起到会话落盘有十几秒到几分钟的窗口，期间列表里
+   什么都看不到——手机上进别的页面再回来，得手动刷新才知道"建没建成"。
+   后端 /api/run/list 能看到所有在途回合（含别的标签页/设备发起的），
+   轮询它：running 且 create/fork 且还没发出 created 的 → 列表顶部挂
+   虚拟占位条目；回合消失后强制重扫一次，真实会话自然就位。
+   10s 一次、页面不可见时跳过——纯内存端点，成本可忽略。 */
+let _pendTimer = null;
+let _pendHad = false;
+
+async function pollPendingRuns() {
+  if (document.hidden) return;
+  let runs;
+  try {
+    const r = await fetch("/api/run/list");
+    runs = (await r.json()).runs || [];
+  } catch { return; }   // 服务重启瞬间：下轮再试
+  const pend = runs.filter((x) => x.state === "running" &&
+    x.meta && (x.meta.create || x.meta.fork) && !x.created);
+  const changed = pend.length !== (state.pendingRuns || []).length ||
+    pend.some((p, i) => state.pendingRuns[i] && state.pendingRuns[i].runId !== p.runId);
+  if (changed) { state.pendingRuns = pend; renderList(); }
+  if (_pendHad && !pend.length) {
+    // 刚有一批创建结束：真实会话文件可能落盘还没一秒，强制重扫保证可见
+    loadSessions(true).catch(() => {});
+  }
+  _pendHad = !!pend.length;
+}
+
+function startPendWatch() {
+  if (_pendTimer) return;
+  _pendTimer = setInterval(pollPendingRuns, 10000);
+  // 手机从后台切回来时立刻查一次，不用等下个间隔
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) pollPendingRuns();
+  });
+  pollPendingRuns();
+}
+
 /* 读一条流并把增量写进 bubble，累计进 st。
    返回 true = 收到 done 正常收尾；false = 流被掐断（连接断，回合还活着）。
    非 SSE 响应（400/404 JSON）与 fetch 网络错误都 throw，由 drive 层决定是否重连。 */
@@ -494,7 +533,9 @@ async function restoreRun() {
     $("#main").innerHTML = bar + '<div id="chat"></div>';
     if (m.message) appendLiveMsg("user", m.message);
   }
-  const bubble = appendLiveMsg("assistant", "思考中…", "");
+  // 新建/分身续播的本职是建会话，占位与徽章同语义；恢复续播仍是「思考中」
+  const bubble = appendLiveMsg("assistant",
+    (m.create || m.fork) ? "创建中，请稍候…" : "思考中…", "");
   const st = { live: "", think: "", created: null, errs: [], runId: ctx.runId, seq: 0 };
   state.curRunId = ctx.runId;
   // 续播期间同样置 busy：否则用户此刻发消息会并发第二个 /api/embed 回合，
@@ -679,7 +720,7 @@ async function forkInPage() {
       " · 首条消息跑完后自动切换</div></div></div>";
   $("#main").innerHTML = bar + '<div id="chat"></div>';
   appendLiveMsg("user", message);
-  const bubble = appendLiveMsg("assistant", "思考中…", "");
+  const bubble = appendLiveMsg("assistant", "分身创建中，请稍候…", "");
 
   let live = "", think = "", created = null, failed = "";
   try {
@@ -753,7 +794,9 @@ function appendNewChat(draft) {
 async function createInPage({ tool, cwd, message }) {
   state.creating = true;
   appendNewChat({ tool, cwd, message });
-  const bubble = appendLiveMsg("assistant", "思考中…", "");
+  // 占位文案与徽章同步用「创建中」语义：这条回合的本职是**建会话**，
+  // 说「思考中…」会让用户以为模型在答题，而实际此刻多半卡在 CLI 启动/落盘。
+  const bubble = appendLiveMsg("assistant", "创建中，请稍候…", "");
   let live = "", think = "", created = null, failed = "";
 
   try {

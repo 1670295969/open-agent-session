@@ -1812,6 +1812,17 @@ button.danger:disabled { opacity: .55; cursor: default; }
 /* .sstatus / 正文里不是 flex 容器时，span 需要 inline-block 才有尺寸 */
 .sstatus .footspin, .loadhint .footspin { display: inline-block; vertical-align: -2px; }
 
+/* 「创建中」占位条目：会话还没落盘时挂在列表顶部（见 list.js pendingItem）。
+   不可点，整体降饱和 + 标题带小转圈，一眼区分于真实会话。 */
+.item.pending { opacity: .72; cursor: default; }
+.item.pending:hover { background: transparent; }
+.item.pending .pendspin {
+  display: inline-block; width: 11px; height: 11px; margin-right: 7px;
+  vertical-align: -1px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: spin .7s linear infinite;
+}
+
 /* 正文/右栏加载提示：转圈 + 文案，居上留白，代替纯文字「加载中…」 */
 .loadhint {
   display: flex; align-items: center; justify-content: center; gap: 9px;

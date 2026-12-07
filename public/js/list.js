@@ -84,6 +84,28 @@ function itemEl(s, withBadge) {
   return div;
 }
 
+/* 「创建中」虚拟条目：不可点（会话还不存在），带转圈与首条消息摘要。 */
+function pendingItem(p) {
+  const div = document.createElement("div");
+  div.className = "item pending";
+  const m = p.meta || {};
+  const label = m.fork ? "分身中" : "创建中";
+  const head = esc(m.tool || "?") + " · " + label;
+  const msg = String(m.message || "").slice(0, 36);
+  div.innerHTML =
+    '<div class="body">' +
+      '<div class="title"><span class="pendspin"></span>' + head + '</div>' +
+      '<div class="meta">' +
+        '<span class="badge b-' + esc(m.tool || "") + '">' +
+          esc(TOOL_LABELS[m.tool] || m.tool || "?") + '</span>' +
+        '<span>' + esc(shortCwd(m.cwd)) + '</span>' +
+        '<span title="' + escAttr(String(m.message || "")) + '">' +
+          esc(msg) + (String(m.message || "").length > 36 ? "…" : "") + '</span>' +
+      '</div>' +
+    '</div>';
+  return div;
+}
+
 
 function renderList() {
   // 查询签名（类型|时间|搜索词）变了 → 收回无限滚动的预铺页。
@@ -124,6 +146,11 @@ function renderList() {
     (endPage + 1) * LIST_PAGE_SIZE);
   const list = $("#list");
   list.innerHTML = "";
+
+  // 「创建中」占位：本设备或别处发起、会话还没落盘的回合（state.pendingRuns
+  // 由 pollPendingRuns 维护）。挂在最顶——它比任何历史会话都"新"。
+  // 不参与筛选/分页：就几条，藏进任何筛选条件后面反而看不见。
+  for (const p of state.pendingRuns || []) list.appendChild(pendingItem(p));
 
   const flat = state.typeFilter !== "all" || ($("#search").value || "").trim();
   if (flat) {

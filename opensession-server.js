@@ -17,6 +17,23 @@
 //   lib/static.js           静态资源服务
 //   public/                 前端（index.html / app.css / js/*）
 //   public/js/toolsdef.js   前端工具清单与显示名单一来源
+// 回合内关闭 CLI 自动更新/新版提示（2026-12-07 BOSS 要求：通过页面创建/恢复
+// 会话时「当次不更新」）。必须在任何子进程 spawn 之前设置 —— 各家 CLI 都是
+// 从这里 spawn 的，env 直接继承。依据（本机 2026-12-07 实测）：
+//   claude: 原生二进制认 DISABLE_AUTOUPDATER（strings 证实）；它带静默自动
+//     更新，claude 软链 22:03 刚被它自己动过 —— 更新期正好撞上半截回合。
+//   pi: dist/utils/version-check.js 读 PI_SKIP_VERSION_CHECK / PI_OFFLINE，
+//     只跳「发现新版」提示，不动功能。
+//   codex: npm 托管、update 是显式子命令，无静默自动更新（bin/codex.js 证实），
+//     不注入未证实的变量。
+// 范围覆盖全部子进程：页面内/群聊/fan-out 回合、终端接管（linux/mac/win 三条
+// 路径的 env 都源自 process.env）——用户从 opensession 发起的任何 CLI 会话
+// 「当次不更新」；直接在系统终端里手动跑 claude/pi 不受影响，升级照常。
+const NO_UPDATE_VARS = { DISABLE_AUTOUPDATER: "1", PI_SKIP_VERSION_CHECK: "1" };
+for (const [k, v] of Object.entries(NO_UPDATE_VARS)) {
+  if (!process.env[k]) process.env[k] = v;
+}
+
 const http = require("http");
 const { PORT } = require("./lib/config");
 const { handle } = require("./lib/router");

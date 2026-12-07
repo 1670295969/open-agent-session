@@ -58,6 +58,10 @@ const LIST_PAGE_SIZE = 25;
 //             首帧预铺 2 页能减少「边滚边等」的顿挫；往后每滚到底再 +1 页。
 state.listLoaded = false;
 state.prefPages = 1;
+// pendingRuns: 别的标签页/设备刚发起、会话还没落盘的「创建中」回合
+// （/api/run/list 轮询所得，见 embed.js pollPendingRuns）。列表顶部挂
+// 虚拟占位条目，落盘后自动换成真实会话——不用手动刷新。
+state.pendingRuns = [];
 
 const $ = (s) => document.querySelector(s);
 
