@@ -50,17 +50,27 @@ function thinkHtml(t) {
 }
 
 /* 消息时间戳：同一天只显示 HH:MM，跨天补上 MM-DD。
+   🔴 必须先换算本地时区：各家会话文件里的时间戳都是 UTC（尾缀 Z，实测
+   claude/codex/pi 一致），以前直接截字符串显示，21:41 发的消息标成
+   「13:41」（2026-12-07 手机端截图实锤）。裸串（无时区标记）按本地解析，
+   解析失败原样兜底。
    ⚠️ 不能叫 fmtTime —— state.js 已有同名函数（吃毫秒时间戳，列表在用），
    重名会把它整个覆盖掉，左侧列表的时间全变成一串数字。 */
 function fmtMsgTime(t) {
   if (!t) return "";
   const s = String(t).replace("T", " ");
+  const d = new Date(String(t));
+  if (!isNaN(d.getTime())) {
+    const now = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    const today = d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return (today ? "" : p(d.getMonth() + 1) + "-" + p(d.getDate()) + " ") +
+      p(d.getHours()) + ":" + p(d.getMinutes());
+  }
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ ](\d{2}):(\d{2})/);
   if (!m) return s.slice(0, 16);
-  const now = new Date();
-  const today = +m[1] === now.getFullYear() &&
-    +m[2] === now.getMonth() + 1 && +m[3] === now.getDate();
-  return (today ? "" : m[2] + "-" + m[3] + " ") + m[4] + ":" + m[5];
+  return m[2] + "-" + m[3] + " " + m[4] + ":" + m[5];
 }
 
 /* 这条消息渲染出来会不会是一张空卡片。
