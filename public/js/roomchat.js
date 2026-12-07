@@ -60,6 +60,7 @@ function rmRender() {
   if (!bar) return;
   if (RM.tab === "rooms") {
     bar.innerHTML = '<h2>👥 群聊 · 多 Agent 会话室</h2><span class="grow"></span>' +
+      '<button onclick="rmBoardTab()" title="跨房间共享的长期记忆库">🧠 记忆库</button>' +
       '<button onclick="rmFeishuTab()">📱 群聊桥</button>' +
       '<button onclick="openRoomModal()">＋ 新建群聊</button>' +
       '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
@@ -69,6 +70,7 @@ function rmRender() {
     return;
   }
   if (RM.tab === "feishu") { rmRenderFeishu(); return; }
+  if (RM.tab === "board") { rmRenderBoard(); return; }
   // 房间视图
   const room = RM.cur && RM.cur.room;
   if (!room) return rmLoadList();
@@ -80,6 +82,8 @@ function rmRender() {
     '<span class="rcwd" title="' + escAttr(room.cwd) + '">' + esc(room.cwd) + '</span>' +
     '<span class="grow"></span>' +
     '<span id="rmstatus"></span>' +
+    '<button onclick="rmToggleBoard()" title="' + (room.board ? '断开后成员不再读写全局共享记忆库' : '接通跨房间共享的全局记忆库') + '">' +
+    (room.board ? '🧠 已接记忆库' : '🧠 接记忆库') + '</button>' +
     '<button onclick="rmBindFeishu(\'' + room.id + '\')" title="绑定/查看飞书或 Lark 会话">' +
     (room.feishuChatId || room.larkChatId ? '📱 已接' + (room.feishuChatId ? '飞书' : '') + (room.larkChatId ? (room.feishuChatId ? '+Lark' : 'Lark') : '') : '📱 接桥') + '</button>' +
     '<button onclick="rmStop()" title="终止当前成员并清空队列">■ 停止</button>' +
@@ -395,6 +399,7 @@ function openRoomModal() {
   rmMode = "broadcast";
   $("#rm-title").value = "";
   $("#rm-cwd").value = (state.active && state.active.cwd) || "";
+  $("#rm-board").checked = false;
   document.querySelectorAll(".rsegs button").forEach((b) =>
     b.classList.toggle("on", b.dataset.m === rmMode));
   const box = $("#rm-members");
@@ -448,11 +453,96 @@ async function submitRoom() {
       body: JSON.stringify({
         title: $("#rm-title").value.trim(), mode: rmMode,
         cwd: $("#rm-cwd").value.trim(), members,
+        board: !!$("#rm-board").checked,
       }),
     });
   } catch (e) { return toast("创建失败: " + e.message); }
   closeRoomModal();
   rmLoadList2(room.id);
+}
+
+// ================= 全局共享记忆库面板 =================
+
+const BRD = { items: [] };
+
+function rmBoardTab() {
+  RM.tab = "board";
+  rmLeave();
+  rmRender();
+  brdLoad();
+}
+
+async function brdLoad() {
+  try { BRD.items = (await rmFetch("/api/board")).items || []; }
+  catch (e) { toast("记忆库加载失败: " + e.message); BRD.items = []; }
+  if (RM.tab === "board") rmRender();
+}
+
+function rmRenderBoard() {
+  const bar = $("#roombar"), body = $("#roombody"), inp = $("#roominput");
+  bar.innerHTML = '<button onclick="rmBackHall()" title="返回房间列表">←</button>' +
+    '<h2>🧠 全局共享记忆库</h2><span class="grow"></span>' +
+    '<button onclick="brdLoad()">↻ 刷新</button>' +
+    (BRD.items.length ? '<button onclick="brdClear()" title="清空全部条目">🗑 清空</button>' : '') +
+    '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
+  inp.innerHTML = ""; inp.className = "";
+  body.innerHTML = '<div class="brd-wrap">' +
+    '<div class="brd-add">' +
+    '<input id="brd-key" placeholder="标题（可选）">' +
+    '<textarea id="brd-text" rows="1" placeholder="记一条所有 agent 都能看到的长期结论…（Enter 保存）"></textarea>' +
+    '<button class="primary" onclick="brdPut()">记录</button></div>' +
+    '<div class="fsnote">这里存的条目会增量注入到「已接通记忆库」的房间成员提示词里；' +
+    'agent 回复中用 <code>&lt;mem&gt;标题：内容&lt;/mem&gt;</code> 标注的话也会自动入库。跨房间、跨会话共享。</div>' +
+    (BRD.items.length
+      ? '<div class="brd-list">' + BRD.items.slice().reverse().map((it) =>
+          '<div class="brd-item">' +
+          (it.key ? '<span class="bk">' + esc(it.key) + '</span>' : '') +
+          '<span class="bt">' + esc(it.text) + '</span>' +
+          '<span class="ba">' + esc(it.author) + ' · ' + fmtTime(it.ts) + '</span>' +
+          '<button class="rmdel" onclick="brdDel(\'' + it.bid + '\')" title="删除">✕</button>' +
+          '</div>').join("") + '</div>'
+      : '<div class="rmempty">记忆库还是空的。<br>手工记一条，或建一个接通记忆库的房间让 agent 自己记。</div>') +
+    '</div>';
+  const ta = $("#brd-text");
+  if (ta) ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); brdPut(); } });
+}
+
+async function brdPut() {
+  const text = ($("#brd-text").value || "").trim();
+  if (!text) return;
+  try {
+    await rmFetch("/api/board/put", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: ($("#brd-key").value || "").trim(), text, author: "主人" }),
+    });
+    $("#brd-text").value = ""; $("#brd-key").value = "";
+    brdLoad();
+  } catch (e) { toast(e.message); }
+}
+
+async function brdDel(bid) {
+  try { await rmFetch("/api/board/del", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bid }) }); brdLoad(); }
+  catch (e) { toast(e.message); }
+}
+
+async function brdClear() {
+  if (!confirm("清空全局共享记忆库的全部条目？此操作不可撤销。")) return;
+  try { await rmFetch("/api/board/clear", { method: "POST" }); brdLoad(); }
+  catch (e) { toast(e.message); }
+}
+
+// 房间视图里开关本房的记忆库连接
+async function rmToggleBoard() {
+  if (!RM.cur) return;
+  const on = !RM.cur.room.board;
+  try {
+    await rmFetch("/api/room/board", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: RM.cur.room.id, on }),
+    });
+    RM.cur.room.board = on;
+    rmRender();
+  } catch (e) { toast(e.message); }
 }
 
 async function rmLoadList2(enterId) {

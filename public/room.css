@@ -220,3 +220,25 @@ html.room-open #navfab, html.room-open #handle, html.room-open #outline { displa
   padding: 3px 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .fsbind button { padding: 4px 12px; font-size: 12.5px; }
+
+/* 共享记忆库 */
+.rchk { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); cursor: pointer; }
+.rchk input { flex: 0 0 auto; width: 15px; height: 15px; accent-color: var(--accent); }
+.rchk code { background: var(--sunk); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.brd-wrap { display: flex; flex-direction: column; gap: 10px; max-width: 860px; margin: 0 auto; width: 100%; }
+.brd-add { display: flex; gap: 8px; }
+.brd-add input, .brd-add textarea {
+  background: var(--sunk); border: 1px solid var(--border); color: var(--txt);
+  border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none;
+}
+.brd-add input { flex: 0 0 200px; }
+.brd-add textarea { flex: 1; resize: vertical; min-height: 38px; font-family: inherit; }
+.brd-list { display: flex; flex-direction: column; gap: 6px; }
+.brd-item {
+  display: flex; gap: 10px; align-items: flex-start;
+  background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px;
+}
+.brd-item .bk { flex: 0 0 auto; color: var(--accent); font-size: 13px; font-weight: 600; }
+.brd-item .bt { flex: 1; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+.brd-item .ba { flex: 0 0 auto; font-size: 11px; color: var(--dim); }
+.brd-item .rmdel { flex: 0 0 auto; }
