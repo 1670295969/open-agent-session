@@ -1067,6 +1067,8 @@ details.toolcall .tfbody {
 }
 #inputbar .ddopt:hover { background: var(--surf-2); }
 #inputbar .ddopt.sel { background: rgba(91, 157, 255, .18); color: #bcd4ff; }
+/* 供应商已停用的模型：置灰沉底，仍可点（误判成本由用户承担，见 embed.js） */
+#inputbar .ddopt.dis { color: var(--text-3, #666); opacity: .55; }
 
 #livebadge {
   display: inline-flex; align-items: center; gap: 5px; margin-left: 9px;

@@ -806,6 +806,12 @@ zstd -dc f                                     // 143768 B → 718562 B（正确
 | pi | `pi --list-models`（输出走 stderr） | 无（工具不在 PATH 时就是空） |
 | dsh | `~/.dsh/profiles/headless/cordis.patch.yml` | 无（文件不在就没有） |
 
+清单出缓存前统一过 `sortDisabledLast`：**网关里 `enabled:false` 的供应商，它的模型排到最后**
+并带 `disabled:true`（前端置灰 + 「（已停用）」后缀）。id 首段是供应商前缀；pi 经 magpie 时
+多套一层（`magpie/provider/model` 取第二段）；`auto/…` 是路由组不动；前缀在网关池子里
+找不到对应供应商的（外部家）按可用对待——宁可少沉一个，不可错沉一片。不删只沉底：
+停用是可逆开关，删了用户会找不见自己的模型。
+
 🔴 **codex 那格是坑最多的一处**。`magpie-models.json` 只在 magpie 托管 codex 时存在
 （还要求 `config.toml` 里有 `model_catalog_json` 指向它）。magpie 一旦不托管、或用户换回自己的
 中转站配置，文件就没了 —— codex 下拉直接变空。所以加了按 `config.toml` 反查的兜底：

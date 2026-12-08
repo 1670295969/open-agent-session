@@ -109,6 +109,7 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - canonical 中间格式（OpenAI Chat）⇄ chat/responses/anthropic 三族翻译，一个端点喂所有 agent。
 - 多 key 轮换 + 只重试可重试错误；用量只记量纲不记正文。
 - **codex 会话钉 provider 问题**：会话文件里记录 provider 基址，切网关后老会话全打不开 → 提供解绑工具（改 `.jsonl` 与 `.jsonl.zst` 归档，`--stuck` 兜底只解 sqlite 的漏）。
+- **停用供应商模型沉底**（`lib/models.js` `sortDisabledLast`）：下拉里 `enabled:false` 供应商的模型排到最后 + `disabled` 标记（前端置灰标注），而不是直接删。取舍：删除最干净，但停用是可逆开关，用户会找不到自己的模型；全量隐藏会让「为什么少了三个」变成新问题。前缀解析认 `provider/model` 与 magpie 的 `magpie/provider/model`；`auto/…` 路由组与池子里查无此家的外部前缀都不动——宁可少沉一个，不可错沉一片。
 
 ### 3.7 飞书桥
 

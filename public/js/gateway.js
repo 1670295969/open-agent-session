@@ -819,6 +819,9 @@ async function gwToggleProvider(id, on) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "update", id, enabled: on }),
     });
+    // 启停会改变模型下拉的沉底排序（lib/models.js sortDisabledLast），
+    // 后端目录有 10 分钟缓存，不强制刷新的话这里点了那边 10 分钟内没反应。
+    if (typeof gwRefreshModelCatalog === "function") await gwRefreshModelCatalog();
     await gwLoad();
   } catch (e) { toast("失败：" + e.message); }
 }

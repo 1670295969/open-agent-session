@@ -133,18 +133,19 @@ async function gwRefreshModelCatalog() {
 }
 
 // 选项元素用 DOM 构造，避免拼字符串时的引号转义问题
-function createOptionEl(kind, value, label, selected) {
+function createOptionEl(kind, value, label, selected, disabled) {
   const el = document.createElement("div");
-  el.className = "ddopt" + (selected ? " sel" : "");
+  el.className = "ddopt" + (selected ? " sel" : "") + (disabled ? " dis" : "");
   el.textContent = label;
+  if (disabled) el.title = "该供应商已在网关停用，排序沉底；点击仍可尝试（可能超时/报错）";
   el.onclick = () => pickDD(kind, value, label, el);
   return el;
 }
 
 function fillList(box, kind, entries) {
   box.innerHTML = "";
-  for (const { value, label, selected } of entries) {
-    box.appendChild(createOptionEl(kind, value, label, selected));
+  for (const { value, label, selected, disabled } of entries) {
+    box.appendChild(createOptionEl(kind, value, label, selected, disabled));
   }
 }
 
@@ -173,8 +174,10 @@ async function fillEmbedSelectors() {
   if (state.selEffort && !efforts.includes(state.selEffort)) state.selEffort = "";
 
   const curM = models.find((m) => m.id === state.selModel);
+  // 供应商停用的模型已排到最后（lib/models.js sortDisabledLast），
+  // 这里再加「（已停用）」后缀 + 置灰，让用户一眼分辨为什么它们沉在下面。
   fillList(mlist, "model", [{ value: "", label: "默认", selected: !state.selModel }].concat(
-    models.map((m) => ({ value: m.id, label: m.label || m.id, selected: m.id === state.selModel }))));
+    models.map((m) => ({ value: m.id, label: (m.label || m.id) + (m.disabled ? "（已停用）" : ""), selected: m.id === state.selModel, disabled: !!m.disabled }))));
   fillList(elist, "effort", [{ value: "", label: "默认", selected: !state.selEffort }].concat(
     efforts.map((x) => ({ value: x, label: x, selected: x === state.selEffort }))));
 
