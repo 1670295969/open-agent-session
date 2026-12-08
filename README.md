@@ -10,6 +10,39 @@
 
 > 📖 **只是想用它？读 [使用文档](docs/USAGE.md)** —— 安装、界面、恢复、新建、删除、排错，按操作场景组织。
 > 本 README 记录的是实现细节、跨平台差异和踩坑，面向要改代码的人。
+> 架构分层与设计取舍（为什么这么设计）读 [设计文档](docs/DESIGN.md)。
+
+## 功能总览
+
+按能力域分组；实现细节见下文对应章节，操作步骤见 [使用文档](docs/USAGE.md)，设计决策见 [DESIGN.md](docs/DESIGN.md)。
+
+| 能力域 | 一句话 | 实现位置 |
+|---|---|---|
+| 会话聚合查看 | 扫描五家 CLI（codex / claude / pi / dsh / hermes）的会话文件，统一列表 / 正文 / 思考 / 工具调用渲染 | `lib/scanners/`、`lib/parsers/` |
+| 全文搜索 / 提问导航 | 跨会话搜正文+思考+命令；长会话按提问跳转 | `lib/search.js`、`public/js/outline.js` |
+| 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播 | `lib/embed/`（含 `runs.js`） |
+| 终端恢复 / 新建 | 拉起系统终端执行各家 resume / new 命令 | `lib/terminal*.js` |
+| 会话移交 | 把任意会话压缩成自包含交接简报，跨工具续接 | `lib/handoff.js` |
+| 占用检测 + 分身 | resume 前查同类进程是否持有会话文件；被占时引导 fork 分身继续 | `lib/occupancy.js` |
+| 关闭接管 | 会话关闭时一键「在其他 Agent / 群组里恢复」 | `lib/api/run.js`、`public/js/embed.js` |
+| 群聊（多 Agent 会话室） | 一房多 agent，服务端串行泵调度，broadcast / mention 两模式，互@链式应答 | `lib/groupchat/` |
+| 全局记忆库（黑板） | 跨房间、跨会话的 KV 长期记忆，按水位增量投喂 | `lib/board.js` |
+| 飞书 / Lark 桥 | 长连接把一个飞书会话绑一个房间，在群里 @ 机器人即可驱动房间 | `lib/feishu/` |
+| Worktree 隔离 | git worktree 任务沙箱：diff 审查 / 一键回流 / 删除保护 / fan-out 并行对比 | `lib/worktree.js`、`public/js/wt.js` |
+| 本地 AI 网关 | 供应商池 + 四族协议翻译 + 多 key 轮换 + Agent 指向 | `lib/gateway/` |
+| 跨设备对等协作 | 把别人机器上的 agent 加成房间成员；入站受控执行（配对令牌 + SSRF 防护） | `lib/peer/`、`lib/ssrf.js` |
+| 文件预览 / 待办 / 用量 | 正文路径可点开预览；跨会话待办汇总；token 用量矩阵 | `lib/fileview.js`、`lib/todos.js`、`lib/usage.js` |
+| 删除进回收站 | 三平台各自回收站，可还原，绝不物理删 | `lib/trash*.js` |
+
+## 文档维护约定（必读）
+
+**每次功能更新（提交）都必须同步更新这三份文档**，只改对应部分即可，不要求重写：
+
+| 文档 | 更新什么 |
+|---|---|
+| `README.md` | 功能总览表加行；目录结构树补新文件；「HTTP 接口」表补新路由；新的坑记进「踩坑备忘」 |
+| `docs/USAGE.md` | 面向使用者的操作步骤 / 界面说明 / 参数表 |
+| `docs/DESIGN.md` | 架构分层、关键设计决策（背景→方案→取舍）、数据文件布局、安全边界 |
 
 ```bash
 node opensession-server.js          # 默认 8347
@@ -17,7 +50,7 @@ OPENSESSION_PORT=9000 node opensession-server.js
 OPENSESSION_NO_BROWSER=1 node opensession-server.js   # 不自动开浏览器（被常驻服务拉起时用）
 ```
 
-零依赖，不装 npm 包，只用 Node 内置模块。
+几乎零依赖：核心功能只用 Node 内置模块；唯一例外是飞书/Lark 桥的官方 SDK（`@larksuiteoapi/node-sdk`，懒加载——不启桥就用不到，缺它其余功能全部正常）。
 
 ## 平台支持
 
@@ -314,8 +347,16 @@ opensession/
 │   ├── platform.js             平台差异层：命令定位（PATHEXT）、.cmd 转发、开 URL
 │   ├── utils.js                通用工具（walk / readLines / 文本提取 / 标题清洗）
 │   ├── cwd.js                  工作目录归一化（`~` / 相对路径 / 尾斜杠）+ 存在性校验
-│   ├── static.js               静态资源服务（public/ 下的 html、css、js）
-│   ├── router.js               HTTP 路由表（/api/*）
+│   ├── static.js               静态资源服务（public/ 下的 html、css、js，ETag 304 协商）
+│   ├── router.js               HTTP 路由总入口（按域分发到 api/*，见「HTTP 接口」）
+│   ├── api/                    路由按域拆分
+│   │   ├── sessions.js             会话浏览（列表/正文/导出/模型/搜索/删除/回收站）
+│   │   ├── run.js                  会话执行（新建/终端恢复/嵌入对话 SSE/移交简报/占用查询/关闭接管）
+│   │   ├── worktree.js             Worktree 隔离（审查/回流/删除保护/fan-out）
+│   │   ├── rooms.js                会话室（群聊）+ 黑板 + 飞书/Lark 桥
+│   │   ├── peer.js                 对等协作：入站 /api/peer/* + 本机管理域 /api/peers/*
+│   │   ├── misc.js                 杂项（文件预览/目录浏览/待办/用量）
+│   │   └── helpers.js              json / body 解析 / 会话文件校验
 │   ├── sessions.js             会话聚合 + 5 秒缓存
 │   ├── search.js               全文搜索：跨会话搜正文 + 思考，按 mtime+size 缓存解析结果
 │   ├── trash.js                删除：路径白名单校验（跨平台共用）+ 平台分派
@@ -324,11 +365,18 @@ opensession/
 │   ├── trash-win.js            Windows 系统回收站实现（Shell API）
 │   ├── models.js               模型 / 思考强度目录（10 分钟缓存）
 │   ├── exporter.js             Markdown 导出
+│   ├── handoff.js              会话移交：任意会话 → 自包含交接简报（跨工具续接）
+│   ├── occupancy.js            resume 前占用检测（lsof 查同类进程持有会话文件）
+│   ├── board.js                全局共享记忆库（黑板）：跨房间 KV，seq 水位增量投喂
+│   ├── todos.js                跨会话待办提取（启发式扫描 assistant 正文）
+│   ├── usage.js                token 用量矩阵（会话文件 usage 行 + 网关用量两路聚合）
+│   ├── worktree.js             git worktree 生命周期 + diff 审查 + 回流 + fan-out
 │   ├── fileview.js             本地文件预览：路径解析（含 :行号）、按行取窗口、编辑器定位
 │   ├── terminal.js             终端启动统一入口（命令模板 + 平台选择）
 │   ├── terminal-linux.js       Linux：终端候选 + sandbox DBus 修复 + /proc 探环境
 │   ├── terminal-mac.js         macOS：写 .command + open（跟随默认终端）
 │   ├── terminal-win.js         Windows：start + 临时 .cmd（绕开引号转义）
+│   ├── ssrf.js                 URL/IP 安全校验（协议/凭据/元数据段永拒/DNS 重绑定钉 IP）——对等协作出站防线
 │   ├── scanners/                五处会话目录扫描
 │   │   ├── claude.js               ~/.claude/projects/**/*.jsonl
 │   │   ├── codex.js                ~/.codex/sessions/**/*.jsonl
@@ -338,13 +386,24 @@ opensession/
 │   ├── zstd.js                  多帧 zstd 解压（Node 内置只解第一帧，见下文）
 │   ├── parsers/
 │   │   └── index.js                正文解析 → 统一消息结构 {role,time,text,tool,think,toolFull?}
-│   └── embed/                   页面内会话（恢复 / 新建，SSE 流式）
-│       ├── index.js                SSE 骨架 + 子进程生命周期
-│       └── adapters/            各工具的参数拼装与输出解析
+│   ├── embed/                   页面内会话（恢复 / 新建，SSE 流式）
+│   │   ├── index.js                SSE 骨架 + 子进程生命周期（runAgentTurn）
+│   │   ├── runs.js                 回合注册表：回合与连接解耦，事件带 seq 进缓冲，断线 attach 续播
+│   │   └── adapters/            各工具的参数拼装与输出解析
 │   │       ├── claude.js               stream-json 逐行解析 text 块
 │   │       ├── codex.js                prompt 走 stdin（`-`），stdout 直接转发
 │   │       ├── pi.js                   按行流式（防 UTF-8 截断）
 │   │       └── dsh.js                  NDJSON：session / text / status / final，消息走 stdin（`-`）
+│   ├── groupchat/               多 Agent 会话室（群聊）
+│   │   ├── store.js                房间落盘 ~/.config/opensession/rooms/<id>.json（600）
+│   │   └── engine.js               串行泵调度 + 成员回合（本地 runAgentTurn / 远程 peerClient）+ 互@链式
+│   ├── feishu/                  飞书 / Lark 群聊桥
+│   │   ├── bridge.js               WSClient 长连接收发 + 绑定路由 + 防回环
+│   │   └── store.js                凭据与绑定关系 ~/.config/opensession/feishu.json（600）
+│   ├── peer/                    跨设备对等协作
+│   │   ├── store.js                本机身份 + 入站令牌 + 已配对对端 ~/.config/opensession/peer.json（600）
+│   │   ├── auth.js                 恒定时间令牌比较 + allowLocalTurn 开关
+│   │   └── client.js               出站 SSE 回合客户端（断线查 status → attach 续播）
 │   └── gateway/                 本地 AI 网关（供应商池 + 协议翻译，见「网关」一节）
 │       ├── store.js                供应商 / 路由组 / 设置 / 用量；按 mtime 重读
 │       ├── translate.js            canonical(OpenAI Chat) ⇄ chat / responses / anthropic
@@ -355,6 +414,8 @@ opensession/
 └── public/                      前端
     ├── index.html               骨架
     ├── app.css                  样式
+    ├── room.css                 群聊/会话室/对等协作视图样式
+    ├── tools.css                会话增强面板（worktree / 待办 / 用量页签）样式
     ├── gateway.css              网关全屏视图样式（桌面/900/640 三档）
     ├── favicon.svg              图标的唯一设计源（桌面/ICO/ICNS/PWA 全从这里派生）
     ├── manifest.webmanifest     PWA 清单：装成独立 App 时用
@@ -362,16 +423,23 @@ opensession/
     ├── icons/                   icon-{32,48,128,192,256,512}.png，由 tools/make-icon.py 生成
     └── js/
         ├── state.js             全局状态 + 格式化工具（含平台相关文案）
+        ├── toolsdef.js          工具清单单一来源（新增/下线工具只改这里）
+        ├── tools.js             会话增强面板骨架（worktree 页签内容由 wt.js 接管）
+        ├── wt.js                Worktree 全功能域：总览 / diff 抽屉 / 回流 / fan-out
         ├── gateway.js           网关五个页签：供应商 / 路由组 / Agent 指向 / 用量 / 接入
+        ├── roomchat.js          群聊前端：房间列表 / 时间线 / 成员（含远程成员）/ 黑板 / 飞书桥 / 对等协作面板
         ├── md.js                轻量 Markdown 渲染（零依赖，先转义再解析）
         ├── list.js              左侧列表：筛选、统一分页、分组渲染、全局刷新
         ├── search.js            全文搜索：模式切换、防抖、结果片段、命中定位
         ├── del.js               删除：确认弹窗、多选批量、回收站交互
         ├── chat.js              右侧正文：Markdown 消息渲染（全文不分页）、顶部操作
         ├── peek.js              文件预览弹窗：文本 / 图片 / 目录、行号定位、编辑器打开
-        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、页面内新建
+        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、关闭接管弹窗
         ├── outline.js           提问导航（大纲）：只列用户提问，点击/Alt+↑↓ 跳转
         ├── newmodal.js          新建会话弹窗（终端 / 页面内两条路径）
+        ├── dirpicker.js         工作目录选择器（/api/browse 列子目录）
+        ├── palette.js           Ctrl+K 命令面板（模糊搜会话，Enter 打开 / Alt+Enter 分屏）
+        ├── navstack.js          手机档导航栈（History API 哨兵，返回键逐级关层）
         └── main.js              入口装配（含 ?tool=&q=&full= 预置筛选、平台信息拉取）
 ```
 
@@ -1293,6 +1361,95 @@ magpie 的做法是 `model.provider` 换名字、`model.default` 换模型名，
 - 用量只记**量纲**（token / 延迟 / 状态码 / 走了哪家哪把 key），**不记请求与响应正文**。
 - 网关未启用时 `/gw/*` 一律 503，不做任何上游连接。
 
+## 群聊：多 Agent 会话室（2026-12-05 起）
+
+一个房间多个 agent 成员，服务端串行泵调度。实现在 `lib/groupchat/`（engine + store），前端 `public/js/roomchat.js`。
+
+**核心机制**：
+
+- **成员 = 真实 agent 会话**。成员首次发言走 create 模式（persona + 群聊说明 + 当前时间线拼进 prompt），`created` 事件回带 `{id, file}` 写回 `member.session` 落盘；之后每次发言都是 resume——agent 自己记得它说过的话，房间只需补投「它没见过的消息」（`seq > member.lastSeq` 的 gap）。这与黑板 `boardSeq`、回合 `attach?since=` 是同一套「见过即抬水位」哲学，比每轮重发全量历史省 token。
+- **两种模式**：`broadcast`（用户一条消息全成员按列表顺序依次作答，后手的 gap 上下文天然带着前手的回答）与 `mention`（只有被 `@名字` 点到的成员应答；成员回复里 @ 其他成员会触发链式应答，互@有防环上限）。
+- **每房间一条串行队列**：同一时刻只有一个成员进程在跑。agent CLI 并发跑同一 cwd 会互相踩工作区文件；串行也让「后手看到前手」的时间线语义确定。房间之间互不影响。
+- **SSE 事件**（`/api/room/events?id=`）：`msg`（定稿）/ `mstart`（某成员开始作答，带 `remote` 字段标注远程成员）/ `mdelta` / `mthink`（流式增量，正文与思考两通道不混）/ `mdone` / `queue`（待处理数）/ `room`（结构变化：成员增删、新会话绑定）。
+- 房间落盘 `~/.config/opensession/rooms/<id>.json`（600，含对话内容）。
+
+**踩过的坑**：
+
+- **killing 挂旗吞消息**（2026-12-08 修）：旧实现 `stopRoom` 置 `killing=true` 后只在「下一个应答者」前消费该标志。若停的恰是循环里最后一个成员，标志一直挂到下一轮，把用户下一条消息**无声吞掉**（running=False 但无回复）。修复：pump 每轮开头 `R.killing = false`——新一轮主人消息本身就是「继续干活」的意愿。本地路径同样受益。
+
+## 全局记忆库（黑板，2026-12-06）
+
+`lib/board.js` —— 跨房间、跨会话的 KV 长期记忆（`~/.config/opensession/board.json`，`{seq, items[]}`，超 300 条裁剪最旧）。与房间时间线的区别：房间时间线只在单房间内共享、随房删除；黑板是全局记忆，一个 agent 记下的结论，别的房间、别的会话下次发言时能看到。用于「项目约定 / 踩过的坑 / 已确认事实」这类跨会话上下文。
+
+增量投递与群聊 gap 同一套哲学：每个成员带 `boardSeq` 水位，只把 `seq > boardSeq` 的条目拼进 prompt，绝不重发全量（成员是 resume 模式，读过的已在自己的会话记忆里）。
+
+## 飞书 / Lark 群聊桥（2026-12-05）
+
+`lib/feishu/` —— 把一个飞书会话绑定一个房间，群里 @ 机器人即等于在房间发言。
+
+- **选 WSClient 长连接而不是 webhook**：OpenSession 是本地服务没有公网 URL，长连接由飞书侧反向建连，本机不暴露任何端口。飞书用 `Domain.Feishu`、Lark 用 `Domain.Lark`，靠 SDK 参数切换，代码完全复用；一路凭据错/掉线不影响另一路。
+- **防回环**：入站消息按 `chat_id` 找绑定房间后 `engine.enqueue`，房间里的 user 消息打 `src:平台名` 标记，出站钩子据此跳过回显。飞书群默认只推 @机器人 的消息，正文里的 `@_user_N` 占位符先剥掉。
+
+## 断线重连：回合与连接解耦（2026-12-07）
+
+`lib/embed/runs.js` 回合注册表。旧实现 SSE 连接一断就 SIGKILL agent 子进程——手机端表现为「回复到一半没了」「新建会话不出现」「切回来看不到进度」三连。现在：
+
+- 连接断开只摘订阅，回合照常跑；所有事件带 `seq` 进缓冲。
+- 前端重连 `GET /api/run/attach?runId=&since=` 先补发漏掉的再续流，**不重不漏**。
+- 已结束回合保留 10 分钟（`KEEP_DONE_MS`）供断线方回来取 `created` 等结果。
+- 显式终止只有一条路：`POST /api/run/stop`（用户点 ⏹），不再有「断线即杀」。
+
+## 占用检测 + 对话分身（2026-12-07）
+
+resume 之前先确认没有**同类 agent 进程**还持有这个会话文件（`lib/occupancy.js`）。背景实测：会话在 VSCode Codex 插件里开着时 app-server 对 rollout 文件持有句柄，页面内 resume 进程能起但审批被非交互模式直接 reject，新消息不落盘——用户看到「发了消息但对话不显示」。
+
+- 检测手段 `lsof -F pc -- <file>`；**误报控制**：只认命令行名包含当前工具名的进程（codex 会话只被 codex 类进程挡），`tail -f` / 编辑器缓冲不算占用。
+- Windows 无可用 lsof 等价物 → 返回空表示「无法检测」，静默放行——误报阻塞比漏报更糟。
+- 被占用时引导 **fork 分身**：从当前文件分叉一份新会话继续，原会话不受影响。
+
+## 关闭原会话一键接管（2026-12-08）
+
+页面内会话点「关闭」时弹窗给三条路：直接关闭 / 在其他 Agent 里恢复（自动带移交简报，见 `lib/handoff.js`）/ 加进群组继续。跨 agent 续接靠的是**自包含简报**——目标 agent 不需要能读源会话文件，纯文本粘贴即可继续（单轮正文截 900 字、默认取最近 12 轮、涉及文件最多列 30 个）。
+
+## Worktree 任务隔离（2026-12-03，借鉴 Orca）
+
+`lib/worktree.js` + `lib/api/worktree.js` + `public/js/wt.js`：
+
+1. 恢复会话时可选在独立 git worktree 里开，不污染当前工作区；
+2. 审查：列出 worktree 相对基线的改动（文件清单 + unified diff 抽屉）；
+3. 回流：cherry-pick / patch 双通道 apply 回主工作区，完成「隔离 → 审查 → 回流」闭环；
+4. 删除保护：有未提交改动或独有提交时 `removeWt` 抛结构化 JSON → HTTP 409 → 前端弹确认，必须带 `force`；
+5. fan-out：同一需求并行开多个 worktree+agent，各自跑完后并排 diff 挑最优。
+
+## 跨设备对等协作（远程 agent 成员，2026-12-08）
+
+让**别人电脑上跑的 agent** 加进本机房间当成员。每台 opensession 都是对等节点：别人拿「本机配对码」把我加成员（入站 `/api/peer/*`），或我拿对方的配对码加对方（出站 `lib/peer/client.js`）。实现见 `lib/peer/`（store/auth/client）+ `lib/api/peer.js` + `lib/ssrf.js`。
+
+**双向模型**：
+
+- **入站**（别人驱动我的 agent）：每个请求带 `X-Peer-Token`，`timingSafeEqual` 恒定时间比较；`allowLocalTurn` 关掉后对端只能浏览会话列表、不能驱动回合。`/api/peer/hello` 也**需要令牌**——否则错令牌也能通过 add 流程探测对端信息并配对成功。
+- **出站**（我把远端 agent 加成员）：成员 `remote.url` 非空时 `runMember` 改走 `peerClient.runRemoteTurn`（POST `/api/peer/embed` SSE），回调接口与本地 `runAgentTurn` 同构，群引擎其余逻辑零改动。断线不杀远端回合：查 `/api/peer/run/status`，未完成则 attach 续播（`ATTACH_TRY=3`）。`created` 回带的 `file`/`id` 是**对端路径**，`bindCreated` 原样写回 `member.session`——resume 语义天然成立。cwd 用 `remoteDir`/`sess.cwd`，本机 `room.cwd` 在对端不存在，绝不顶。
+
+**SSRF 防护（`lib/ssrf.js`）**——出站 URL 全部先过 `assertSafeUrl`：
+
+- 协议仅 http/https；拒绝 URL 内嵌凭据；域名解析出的**所有** A/AAAA 记录逐一校验。
+- 永拒段：`169.254.0.0/16`（云元数据）、`0.0.0.0/8`、`100.100.100.200/32`、IPv6 `fe80::/10`、`ff00::/8`、`fec0::/10`、`::`；主机名黑名单 `metadata.google.internal` / `metadata.goog` / `metadata`。
+- 私有/回环段**默认放行**（P2P 局域网是刚需）；`OPENSESSION_PEER_STRICT=1` 时私有段也拒。
+- **DNS 重绑定防护**：`pinnedLookup(ips)` 把已校验的 IP 集合钉进 http/https 的 `lookup` 选项，连接只允许命中预批准 IP；`safeRequest` 跟随重定向时**每一跳重新全量校验**（最多 3 跳）。
+- 🔴 IPv4 映射形态：WHATWG URL 把 `[::ffff:169.254.169.254]` 规范化成 `::ffff:a9fe:a9fe`，点分和十六进制两种尾段都要还原成 IPv4 再复查——只认点分的正则会漏。
+- 🔴 `inRange` 的 base 必须 `ip4ToInt` 转整数：`Number("169.254.0.0")` 是 NaN，`NaN & x` 恒为 0，**整条规则静默失效**（首轮单测才暴露）。
+- 本机 fake-ip 代理（198.18.0.0/15）曾把 example.com 误拦——该段不是元数据段，撤销，改用主机名黑名单兜真实 GCP。
+
+**配对与数据**：`~/.config/opensession/peer.json`（600）存本机 peerId / inboundToken / 对端列表（token 不回传前端列表原文）。配对码 = 本机地址 + inboundToken 两行；换令牌立刻踢掉所有旧配对。
+
+**真实跨机部署提醒**：服务默认只绑 `127.0.0.1`，对端连不到——需 `OPENSESSION_BIND=<可路由IP>` 加绑（服务无登录鉴权，务必只绑局域网/VPN 网段）。
+
+**踩过的坑**：
+
+- `/api/peer/embed` 连接挂死：路由里先 `sseHead(res)` writeHead，`embedRun` 内部**又** writeHead → ERR_HTTP_HEADERS_SENT，SSE 空返回、群回合永远 running。修复：embed 分支不能先写头（attach 分支自己 writeHead 所以保留）。
+- `/api/peers/add` 404：`chk.url` 是 URL 对象，字符串化带尾斜杠，再拼路径成双斜杠。所有拼接前 `url.replace(/\/+$/,"")`。
+- 改代码后**两个实例都要重启**——B 实例跑旧代码曾让「错令牌配对应失败」的测试假通过。
+
 ## HTTP 接口
 
 | 方法 | 路径 | 说明 |
@@ -1319,6 +1476,28 @@ magpie 的做法是 `model.provider` 换名字、`model.default` 换模型名，
 | GET | `/api/gw/usage` | 用量明细（`?since=&limit=`，倒序）。**必须先判 DELETE**：GET 分支若不带方法校验，`DELETE` 会被它接走，返回 `{rows:[]}` 却一行没删 |
 | DELETE | `/api/gw/usage` | 清空用量记录（配置不受影响） |
 | POST | `/gw/v1/chat/completions`<br>`/gw/v1/responses`<br>`/gw/v1/messages` | 网关转发入口（未启用时 503） |
+| GET | `/api/browse?path=` | 列子目录（目录选择器用，`lib/cwd.js browseDir`，规则与新建会话一致） |
+| GET | `/api/handoff?file=&tool=&turns=` | 会话移交简报（自包含纯文本，跨工具续接用） |
+| GET | `/api/session/holders?file=&tool=` | resume 前占用检测（lsof，返回持有该文件的同类进程；无法检测的平台返回空） |
+| POST | `/api/session/close` | 页面内会话关闭钩子（前端据此弹「接管 / 群组恢复」引导） |
+| GET | `/api/todos` / POST `/api/todos/toggle` | 跨会话待办清单 / 勾选状态（状态存 `todos.json`，条目每次重扫生成） |
+| GET | `/api/usage?days=` | token 用量矩阵（会话 usage 行 + 网关用量两路聚合，按 Agent × 按日） |
+| GET | `/api/run/list` `/api/run/status?runId=` / POST `/api/run/attach` `/api/run/stop` | 回合注册表（`lib/embed/runs.js`）：列出进行中/刚结束的回合、查状态、按 `since` 断线续播（SSE）、显式终止 |
+| GET | `/api/worktree/status` / `/api/worktree/diff?path=` | worktree 总览（分支/脏状态/领先提交数/fan-out tag）/ 相对基线 diff |
+| POST | `/api/worktree/mergeback` / `/api/worktree/remove` | 一键回流（cherry / patch）/ 删除（脏或有独有提交 → 409 + 结构化 JSON，需 `force`） |
+| POST | `/api/resume-worktree` | 在独立 worktree 里恢复会话 |
+| POST / GET | `/api/fanout/start` / `/api/fanout` `/api/fanout/board` `/api/fanout/kill` | fan-out 并行对比：起多路 worktree+agent / 状态 / 共享板 / 终止 |
+| GET | `/api/rooms` / `/api/room?id=` / `/api/room/events?id=` | 房间摘要列表 / 单房间全量 / 房间 SSE 事件流（`msg`/`mstart`/`mdelta`/`mthink`/`mdone`/`queue`/`room`） |
+| POST | `/api/room/create` `/api/room/send` `/api/room/stop` `/api/room/member` `/api/room/delete` `/api/room/board` | 建房 / 发言入队（`@名字` 可点名）/ 停当前回合 / 成员增删（`act:add` 支持 `remote:{url}`+`remoteDir`+`session` 续接）/ 删房 / 房间读写黑板 |
+| GET / POST | `/api/board` `/api/board/put` `/api/board/del` `/api/board/clear` | 全局记忆库（黑板）：KV 读 / 写 / 删 / 清空（`lib/board.js`） |
+| GET / POST | `/api/feishu/config` / `/api/feishu/start` `/api/feishu/stop` `/api/feishu/bind` / `/api/feishu/status` | 飞书/Lark 桥凭据、启停、会话↔房间绑定、连接状态 |
+| GET / POST | `/api/peers/config` | 本机对等身份 + 入站令牌 + 对端列表（token 不回传原文）/ 改开关 `enabled` `allowLocalTurn` 或 `rotToken` 换令牌 |
+| POST | `/api/peers/add` `/api/peers/ping` `/api/peers/del` | 配对新机器（先过 SSRF 校验再 hello 验令牌，通过才入库）/ 重测对端 / 解除配对 |
+| GET | `/api/peers/sessions?url=` | 代理浏览对端会话列表（要求该对端 `ok:true`） |
+| GET | `/api/peer/hello` `/api/peer/sessions` | **入站**（需 `X-Peer-Token`）：自报家门（peerId / 工具清单 / 版本）/ slim 会话列表 |
+| POST | `/api/peer/embed` | **入站**：对端请求在本机跑一个回合（SSE 流，事件同 `/api/embed`；受 `allowLocalTurn` 控制）。🔴 不能先 `sseHead`——`embedRun` 自己 writeHead |
+| POST / GET | `/api/peer/run/attach` / `/api/peer/run/status` | **入站**：断线续播 / 回合状态查询 |
+| POST | `/api/peer/run/stop` | **入站**：显式终止本机回合（kill 只经这条路传递，断线不杀） |
 
 ## 删除会话
 

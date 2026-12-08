@@ -1,0 +1,158 @@
+# OpenSession 设计文档
+
+面向要理解 / 修改架构的人。操作说明见 [USAGE.md](USAGE.md)，实现细节与踩坑见 [README](../README.md)。
+
+> **维护约定**：每次功能更新必须同步更新本文档——至少覆盖：受影响的架构分层、新增的设计决策（背景→方案→取舍）、新增数据文件、安全边界变化。与 README 的「功能总览」「HTTP 接口」表和 USAGE 的操作章节保持同一提交内更新。
+
+---
+
+## 1. 设计目标与总原则
+
+1. **零依赖单进程**：核心只用 Node 内置模块。唯一例外是飞书桥的官方 SDK（`@larksuiteoapi/node-sdk`），懒加载、不启桥不需要。部署 = 拷目录 + `node opensession-server.js`。
+2. **只读优先**：聚合查看五家 CLI 的历史会话，本身**不落新数据、不改已有文件**；所有写操作（恢复、发消息、删除）都明确对应用户动作，删除一律进系统回收站。
+3. **本地即信任边界**：默认只监听 `127.0.0.1`。本机 UI 的请求视为已鉴权（信任级），不做登录体系——这是全部鉴权设计的基线，跨机能力（网关对外、对等协作）在此之上单独加门。
+4. **回合与连接解耦**：agent 回合的生命周期不归 HTTP 连接管。连接断了只摘订阅，回合照常跑完、结果可续取。这条原则贯穿页面内会话、群聊、对等协作三处。
+5. **「见过即抬水位」的增量哲学**：凡是要把历史上下文喂给 agent 的地方（群聊 gap、黑板 boardSeq、SSE attach 续播、远程回合重连），都用同一套 seq 水位机制——只补没见过的，绝不重发全量。
+
+## 2. 架构分层
+
+```
+opensession-server.js          入口：HTTP 服务 + 监听地址（127.0.0.1 + OPENSESSION_BIND）+ 自动开浏览器
+    │
+lib/router.js                  路由总入口：只做「前缀 → 域模块」分发，无业务逻辑
+    ├── api/sessions.js        会话浏览域（列表/正文/导出/模型/搜索/删除/回收站）
+    ├── api/run.js             会话执行域（新建/终端恢复/embed SSE/移交简报/占用查询）
+    ├── api/worktree.js        Worktree 域（审查/回流/删除保护/fan-out）
+    ├── api/rooms.js           会话室域（群聊 + 黑板 + 飞书桥）
+    ├── api/peer.js            对等协作域（入站 /api/peer/* + 管理 /api/peers/*）
+    ├── api/misc.js            杂项（文件预览/目录/待办/用量）
+    └── gateway/api.js+proxy   网关（/api/gw/* 管理 + /gw/v1/* 模型转发）
+
+业务内核（被 api/* 调用，不直接碰 HTTP）：
+  sessions.js + scanners/*     扫描五家会话目录 → 统一会话索引
+  parsers/index.js             各家格式 → 统一消息结构 {role,time,text,tool,think,toolFull?}
+  embed/                       页面内回合：index.js(runAgentTurn) + adapters/*(各家参数/输出) + runs.js(注册表)
+  groupchat/                   房间 store + 串行泵 engine（成员回合 = 本地 embed 或远程 peer client）
+  peer/ + ssrf.js              对等身份/配对/出站客户端 + 出站 URL 安全校验
+  feishu/                      WSClient 长连接桥
+  gateway/                     供应商池/翻译/转发/agent 指向
+  board.js todos.js usage.js handoff.js occupancy.js worktree.js   单文件能力模块
+  基础设施：config platform utils cwd static trash* terminal* models exporter fileview search zstd
+
+public/                        前端（无框架、无构建，脚本平铺 <script src>）
+  js/state.js 全局状态 + js/toolsdef.js 工具清单单一来源
+  js/list|chat|search|del|peek|embed|newmodal|outline 主视图
+  js/roomchat.js 群聊+对等面板  js/wt.js worktree  js/gateway.js 网关
+  js/palette.js Ctrl+K  js/navstack.js 手机导航栈  js/dirpicker.js 目录选择器
+```
+
+**分域原则**：router 的链条顺序 = 调用频率，无功能耦合。每个 api 文件返回 `false` 表示「不是我的路由」，交给下一个域。
+
+**前端原则**：无框架 → 每个视图域一个 js 文件，字符串拼 HTML + 事件委托；`toolsdef.js` 是「支持页面内运行的工具」唯一来源（后端对应 `config.js` 的 `EMBED_TOOLS`，两处同步改）。
+
+## 3. 关键设计决策
+
+### 3.1 会话模型：文件是真相源
+
+- 会话数据永远是对端 CLI 自己写的 jsonl/zstd 文件；OpenSession **不建数据库、不复制正文**。列表 = 现场扫描（5 秒缓存），正文 = 现场解析（解析结果按 mtime+size 缓存供全文搜索）。
+- 取舍：换来「你平时怎么用 CLI，这里就怎么显示」、删除还原走系统回收站、多实例天然一致；代价是扫描成本（用缓存 + 边读边断的 readLines 控制）与格式跟进成本（五家各一个 scanner，格式变动需跟）。
+
+### 3.2 回合与连接解耦（`embed/runs.js` 注册表）
+
+- **背景**：旧实现 SSE 断开即 SIGKILL agent 子进程 → 「回复到一半没了 / 新建会话不出现 / 切回来看不到进度」三连（手机端切后台、锁屏、VPN 抖动都触发）。
+- **方案**：回合挂到进程级 `RUNS` Map，事件带自增 `seq` 进缓冲；连接只是订阅者。重连 `attach?runId=&since=` 先补发再续流；结束的回合保留 10 分钟供取结果；终止只有显式 `run/stop` 一条路。
+- **取舍**：缓冲占内存（回合正文量级，可接受）；换来断线语义正确 + 「创建完成免刷新」。
+
+### 3.3 群聊：串行泵 + resume 成员
+
+- **成员 = 真实 agent 会话**：首次发言 create，`created` 回带 `{id,file}` 绑定进房间文件；之后全部 resume，房间只补投 `seq > lastSeq` 的 gap + 黑板增量。**不重发全量历史**——省 token，且各家 CLI 自己的历史压缩机制继续生效。
+- **每房间一条串行队列**：并发跑同一 cwd 会互相踩工作区文件；串行保证「后手看到前手」的时间线语义确定。房间之间并行互不影响。
+- **互@链式**：成员回复里 @ 其他成员触发链式应答，链深设上限防环。
+- **killing 标志必须在每轮 pump 开头清除**（曾挂在最后一个成员后吞掉下一条用户消息）。
+
+### 3.4 跨设备对等协作：双向对等 + 单一共享令牌
+
+- **为什么不是「中心服务器」**：项目定位本地自托管，每台机器各跑一个 OpenSession，天然对等。配对码（地址+令牌）双方各粘一次即可互通，无需第三台机器。
+- **单一共享令牌**（同一份码双方使用）而非密钥交换协议：局域网/VPN 场景下实现代价最小；泄露时「更换配对令牌」一键踢全部。恒定时间比较（`timingSafeEqual`）防计时侧信道。
+- **`allowLocalTurn` 开关**：把「浏览我的会话列表」和「在我机器上跑 agent」分成两级授权，后者默认开但可一键关闭。
+- **入站 hello 也需令牌**：免令牌的 hello 会让「验证并配对」在错误令牌下也成功（曾实测踩中），且泄露工具/版本信息。
+- **远程成员的 resume 语义**：`created`/`session.file`/`session.cwd` 一律存**对端路径**，本机绝不顶替（`room.cwd` 在对端不存在）。断线重连复用 3.2 的机制、经 `/api/peer/run/attach` 打到对端。
+- **出站 SSRF 校验（`lib/ssrf.js`）是唯一的地址入口**：所有出站 URL（配对、hello、sessions 代理、embed、stop）都过 `assertSafeUrl` + `pinnedLookup` + 重定向逐跳复查（≤3 跳）。
+
+### 3.5 SSRF 防护的分级策略
+
+| 层 | 规则 |
+|---|---|
+| URL 形态 | 仅 http/https；拒绝内嵌凭据（`user:pass@`） |
+| IP 永拒段 | `169.254.0.0/16`（云元数据）、`0.0.0.0/8`、`100.100.100.200/32`、IPv6 `fe80::/10`、`ff00::/8`、`fec0::/10`、`::` |
+| 主机名黑名单 | `metadata.google.internal` / `metadata.goog` / `metadata` |
+| 私有/回环段 | **默认放行**（P2P LAN 刚需）；`OPENSESSION_PEER_STRICT=1` 收紧 |
+| DNS 重绑定 | 解析出的全部 A/AAAA 逐一校验后**钉进 lookup**，连接只允许命中预批准 IP |
+| 重定向 | 每一跳重新全量校验 |
+
+- **实现坑（必须知道）**：CIDR base 要 `ip4ToInt` 转整数（`Number("169.254.0.0")=NaN` → `NaN & x === 0` → 规则静默失效）；WHATWG URL 把 `::ffff:169.254.169.254` 规范化成 `::ffff:a9fe:a9fe`，IPv6 分支必须还原两种尾段；fake-ip 代理段（198.18/15）不是元数据段，封它会误拦所有经代理的域名。
+
+### 3.6 网关（`lib/gateway/`）
+
+- canonical 中间格式（OpenAI Chat）⇄ chat/responses/anthropic 三族翻译，一个端点喂所有 agent。
+- 多 key 轮换 + 只重试可重试错误；用量只记量纲不记正文。
+- **codex 会话钉 provider 问题**：会话文件里记录 provider 基址，切网关后老会话全打不开 → 提供解绑工具（改 `.jsonl` 与 `.jsonl.zst` 归档，`--stuck` 兜底只解 sqlite 的漏）。
+
+### 3.7 飞书桥
+
+- WSClient 长连接（反向建连，本机零暴露）优于 webhook；`src:平台名` 标记 + 出站跳过回显防回环；一个飞书 chat 绑一个房间。
+
+### 3.8 占用检测与移交
+
+- resume 前 `lsof -F pc` 查同类进程句柄，只认「命令行名含当前工具名」的进程（tail/编辑器不算）；Windows 无 lsof 等价物 → 返回「无法检测」静默放行（误报阻塞比漏报更糟）。
+- 移交简报是自包含纯文本（最近 12 轮 × 900 字 + 文件清单），跨工具续接不依赖对方能读源文件。
+
+## 4. 数据文件布局
+
+全部在 `~/.config/opensession/`（`OPENSESSION_HOME` 无关，跟随 `$HOME`）：
+
+| 文件 | 内容 | 权限 |
+|---|---|---|
+| `gateway.json` / `gateway-keys.json` | 网关配置（无密钥）/ 供应商密钥 | 600（keys 单独成文件便于备份销毁） |
+| `gateway-usage.jsonl` | 网关用量（量纲，无正文） | 600 |
+| `agent-backups/` | Agent 指向前的配置快照 | — |
+| `rooms/<id>.json` | 群聊房间（成员、时间线、会话绑定） | 600（含对话内容） |
+| `board.json` | 全局黑板 KV（`{seq, items[]}`，≤300 条） | 600 |
+| `feishu.json` | 桥凭据与绑定 | 600 |
+| `peer.json` | 本机 peerId / inboundToken / 对端列表 | 600（token 不回传前端列表） |
+| `todos.json` | 待办勾选状态（条目本身每次重扫生成） | — |
+| `worktrees/` | worktree 登记 | — |
+| `appdir` | 安装时记录的项目路径 | — |
+
+**约定**：任何含凭据或对话内容的新文件一律 600，且 gitignore 兜底。
+
+## 5. 安全边界汇总
+
+| 面 | 边界 |
+|---|---|
+| 监听 | 默认仅 `127.0.0.1`；`OPENSESSION_BIND` 是显式破例，文档强调只绑受信网段 |
+| 本机 UI | 信任级，无登录（本地即身份） |
+| 删除 | 路径白名单（五家会话目录）→ 系统回收站，绝不物理删、绝不 rm -rf |
+| 网关对外 | 口令（`checkToken`）；未启用一律 503 |
+| 对等入站 | 配对令牌（恒定时间）+ `allowLocalTurn` + 回合只经 embed/attach/stop 三个受控口 |
+| 对等出站 | SSRF 全量校验 + 钉 IP + 逐跳重定向复查 |
+| 文件预览 | 只读；大文件按行窗口取，不整读 |
+
+## 6. 已知限制
+
+- 服务无统一鉴权体系，「本机 UI = 信任」的假设在 `OPENSESSION_BIND` 破例后由「只绑受信网段」的运维纪律兜底（对等入站口除外，它有令牌）。
+- Hermes 会话只读（存储格式不支持页面内恢复），按钮不出现。
+- 群聊成员回合串行 = 房间吞吐低；换来工作区安全与时间线确定性，是刻意取舍。
+- 对等协作要求两边都是 opensession 实例；纯 CLI 裸机不能直接加入房间。
+
+---
+
+## 7. 文档-代码对应表（改动导航）
+
+| 改了什么 | 要动的文档 |
+|---|---|
+| 新能力 / 新工具接入 | README 功能总览 + 对应章节；USAGE 操作章节；本文 §2/§3 |
+| 新 HTTP 路由 | README「HTTP 接口」表；涉及时加本文 §5 |
+| 新数据文件 | 本文 §4；含凭据/对话加 §5 |
+| 架构重构（拆域/合并） | 本文 §2 + README 目录结构树 |
+| 踩到新坑 | README「踩坑备忘」+ 本文对应决策小节 |
