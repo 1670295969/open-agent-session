@@ -111,7 +111,7 @@ function fmtTok(n) {
 }
 
 /* ===================== 待办 ===================== */
-const AGENT_COLORS = { codex: "#5b9dff", claude: "#d98a5b", pi: "#7bc47f", dsh: "#c58ad9", hermes: "#e0c060" };
+const AGENT_COLORS = { codex: "#6ea8ff", claude: "#d98a5b", pi: "#7bc47f", dsh: "#c58ad9", hermes: "#e0c060" };
 
 function renderTodos() {
   if (!tools.todoData) return;

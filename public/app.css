@@ -1,17 +1,30 @@
 /* OpenSession 样式 */
 :root {
-  --bg: #1e1f22; --panel: #26282c; --panel2: #2e3035; --txt: #e8e8e8; --dim: #9aa0a6;
-  --border: #3a3d42; --accent: #5b9dff; --danger: #e05561;
+  --bg: #121419; --panel: #191c24; --panel2: #222632; --txt: #e9ebf0; --dim: #9aa1ad;
+  --border: #2f3442; --accent: #6ea8ff; --accent-2: #8f7bff; --danger: #e05561;
   --ctl-h: 46px;            /* 输入栏控件统一高度 */
 
+  /* 视觉重设计 v2（2026-12-08）新增令牌：一处定义，全局引用 */
+  --grad-accent: linear-gradient(135deg, #6ea8ff, #8f7bff);   /* 主渐变（蓝→靛） */
+  --grad-brand: linear-gradient(92deg, #8fbaff, #b9a7ff 55%, #7ee0ff);
+  --glass: rgba(25, 28, 36, .82);      /* 玻璃面板底色（配合 backdrop blur） */
+  --glass-2: rgba(34, 38, 50, .85);
+  --hair: inset 0 1px 0 rgba(255, 255, 255, .045); /* 卡片顶部发丝高光 */
+  --sh-1: 0 1px 3px rgba(0, 0, 0, .35);
+  --sh-2: 0 6px 20px -6px rgba(0, 0, 0, .5);
+  --sh-3: 0 18px 50px -12px rgba(0, 0, 0, .65);
+  --glow-accent: 0 0 18px -4px rgba(110, 168, 255, .45);
+  --ease: cubic-bezier(.22, .7, .3, 1);          /* 通用：快出缓收 */
+  --ease-spring: cubic-bezier(.22, 1.2, .36, 1); /* 弹性：微过冲 */
+
   /* 对话区专用：三层表面 + 两级描边，避免「所有卡片一个灰」的糊成一团 */
-  --sunk: #1a1b1e;          /* 比页面底色更深，用于代码块 / 内嵌块 */
-  --surf: #272930;          /* 助手气泡 */
-  --surf-2: #2f323a;        /* 悬停 / 次级表面 */
-  --line: #34373e;          /* 常规描边 */
-  --line-soft: #2c2f35;     /* 更淡的分隔线 */
-  --user-tint: rgba(91, 157, 255, .15);
-  --user-line: rgba(91, 157, 255, .30);
+  --sunk: #0f1116;          /* 比页面底色更深，用于代码块 / 内嵌块 */
+  --surf: #1f222b;          /* 助手气泡 */
+  --surf-2: #2a2e3b;        /* 悬停 / 次级表面 */
+  --line: #303543;          /* 常规描边 */
+  --line-soft: #272b37;     /* 更淡的分隔线 */
+  --user-tint: rgba(110, 168, 255, .13);
+  --user-line: rgba(110, 168, 255, .32);
   --think-line: rgba(154, 160, 166, .22);
   --r-md: 11px; --r-lg: 14px; --r-pill: 999px;
   --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
@@ -150,7 +163,7 @@ html.side-collapsed #bar { padding-left: 108px; }
 }
 .tchip:hover { border-color: var(--accent); }
 .tchip.on { color: #fff; border-color: transparent; }
-.tchip.on.all { background: #5b9dff; }
+.tchip.on.all { background: #6ea8ff; }
 .tchip.on.codex { background: #a86b00; }
 .tchip.on.claude { background: #7c4dbd; }
 .tchip.on.pi { background: #2b8a6e; }
@@ -201,7 +214,7 @@ html.side-collapsed #bar { padding-left: 108px; }
 }
 .item .chk.on::after {
   content: ""; position: absolute; left: 4.5px; top: 1px; width: 5px; height: 9px;
-  border: solid #1e1f22; border-width: 0 2px 2px 0; transform: rotate(45deg);
+  border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
 
 /* 多选按钮：在统计行右侧，自带位置，不参与 chip 行的换行流 */
@@ -399,7 +412,7 @@ body.has-input #outline { bottom: 148px; }
   line-height: 1.5;
 }
 #outline .oitem:hover { background: var(--surf-2); color: #fff; }
-#outline .oitem.on { background: rgba(91, 157, 255, .16); color: #bcd4ff; }
+#outline .oitem.on { background: rgba(110, 168, 255, .16); color: #bcd4ff; }
 #outline .onum {
   flex-shrink: 0; min-width: 20px; font-family: var(--mono); font-size: 11.5px;
   color: #7d848f; text-align: right; font-variant-numeric: tabular-nums;
@@ -500,7 +513,7 @@ button.primary:hover { background: linear-gradient(180deg, #4681d8, #3070c4); bo
 /* cont 段是同一轮的延续，竖线上下延伸到紧贴相邻段，连成一条连续线 */
 .msg.cont::before { top: -12px; bottom: -12px; }
 .msg.assistant::before { background: linear-gradient(180deg, #4a5568, #2c2f35); }
-.msg.user::before { background: linear-gradient(180deg, var(--accent), rgba(91,157,255,.18)); }
+.msg.user::before { background: linear-gradient(180deg, var(--accent), rgba(110,168,255,.18)); }
 .msg:hover::before { filter: brightness(1.45); }
 .msg.sidechain { opacity: .5; }
 
@@ -527,7 +540,7 @@ button.primary:hover { background: linear-gradient(180deg, #4681d8, #3070c4); bo
   width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
   background: #6b7280; box-shadow: 0 0 0 3px rgba(107, 114, 128, .14);
 }
-.msg.user .who .dot { background: var(--accent); box-shadow: 0 0 0 3px rgba(91, 157, 255, .18); }
+.msg.user .who .dot { background: var(--accent); box-shadow: 0 0 0 3px rgba(110, 168, 255, .18); }
 .msg.assistant .who .dot { background: #58c98a; box-shadow: 0 0 0 3px rgba(88, 201, 138, .14); }
 .msg .who .role { font-weight: 650; color: #c8cedb; letter-spacing: .2px; }
 .msg.user .who .role { color: #a9c8ff; }
@@ -634,11 +647,11 @@ button.primary:hover { background: linear-gradient(180deg, #4681d8, #3070c4); bo
 /* 页面内实时会话的思考块（public/js/embed.js 边收边写）：
    和历史会话共用 .think 外观，只是多了个进行中标记 + 更矮的高度上限，
    免得边想边说时把正文顶出视野。 */
-.msg .think.live { border-style: solid; border-color: rgba(91, 157, 255, .3); }
+.msg .think.live { border-style: solid; border-color: rgba(110, 168, 255, .3); }
 .msg .think.live > summary { color: #9fb4d8; }
 .msg .think.live > summary::after {
   content: "进行中"; margin-left: 2px; padding: 1px 7px; border-radius: var(--r-pill);
-  font-size: 10.5px; color: #a9c8ff; background: rgba(91, 157, 255, .16);
+  font-size: 10.5px; color: #a9c8ff; background: rgba(110, 168, 255, .16);
   animation: pulse 1.6s ease-in-out infinite;
 }
 .msg .think.live[open] .tbody { max-height: 30vh; }
@@ -670,7 +683,7 @@ button.primary:hover { background: linear-gradient(180deg, #4681d8, #3070c4); bo
 .bubble.md h4 { font-size: 16.5px; }
 .bubble.md h5, .bubble.md h6 { font-size: 15.5px; color: #cfd4dc; }
 /* 标题左侧留一段色条，长回答滚动时靠这些锚点定位章节 */
-.bubble.md h1, .bubble.md h2 { padding-left: 11px; border-left: 3px solid rgba(91, 157, 255, .45); }
+.bubble.md h1, .bubble.md h2 { padding-left: 11px; border-left: 3px solid rgba(110, 168, 255, .45); }
 .bubble.md strong { color: #fff; font-weight: 650; }
 .bubble.md em { color: #dfe4ec; }
 .bubble.md del { color: var(--dim); }
@@ -678,7 +691,7 @@ button.primary:hover { background: linear-gradient(180deg, #4681d8, #3070c4); bo
 .bubble.md a:hover { border-bottom-color: #7fb2ff; }
 /* 本地路径链接：和网络链接区分开 —— 网络链接点开会离开本页（新标签），
    本地路径是在弹窗里预览。用虚线下划线 + 青绿色，一眼能看出「这个是文件」。
-   对比度按深色底调到 AA：`#a9e0cf` 在 --bg(#1e1f22) 上对比度约 9:1，
+   对比度按深色底调到 AA：`#a9e0cf` 在 --bg(#121419) 上对比度约 9:1，
    比正文的 #e8e8e8 稍弱（提示它是可点的次级元素）但远高于早先那版。 */
 .bubble.md a.filelink {
   color: #a9e0cf; border-bottom: 1px dashed rgba(169, 224, 207, .55);
@@ -1004,8 +1017,8 @@ details.toolcall .tfbody {
 }
 #inputbar textarea::placeholder { color: #6f7681; }
 #inputbar textarea:focus {
-  border-color: rgba(91, 157, 255, .65);
-  box-shadow: 0 0 0 3px rgba(91, 157, 255, .12);
+  border-color: rgba(110, 168, 255, .65);
+  box-shadow: 0 0 0 3px rgba(110, 168, 255, .12);
 }
 #inputbar button {
   height: var(--ctl-h); padding: 0 18px; flex-shrink: 0; font-size: 14.5px;
@@ -1034,7 +1047,7 @@ details.toolcall .tfbody {
 #inputbar .ddbtn::after {
   content: "▾"; color: var(--dim); font-size: 11px; flex-shrink: 0; line-height: 1;
 }
-#inputbar .dd.open .ddbtn { border-color: rgba(91, 157, 255, .65); }
+#inputbar .dd.open .ddbtn { border-color: rgba(110, 168, 255, .65); }
 /* 没读到模型清单：边框虚线 + 文字变暗，让「只有默认」看起来像是数据缺失，
    而不是控件坏了。不写死颜色以外的表现，避免和 hover / open 打架。 */
 #inputbar .dd.nocat .ddbtn { border-style: dashed; color: var(--dim); cursor: help; }
@@ -1066,7 +1079,7 @@ details.toolcall .tfbody {
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #inputbar .ddopt:hover { background: var(--surf-2); }
-#inputbar .ddopt.sel { background: rgba(91, 157, 255, .18); color: #bcd4ff; }
+#inputbar .ddopt.sel { background: rgba(110, 168, 255, .18); color: #bcd4ff; }
 /* 供应商已停用的模型：置灰沉底，仍可点（误判成本由用户承担，见 embed.js） */
 #inputbar .ddopt.dis { color: var(--text-3, #666); opacity: .55; }
 
@@ -1602,7 +1615,7 @@ button.danger:disabled { opacity: .55; cursor: default; }
   padding: 6px 10px; border-radius: 5px; font-size: 13.5px; color: var(--txt);
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-#dirlist .dir-item:hover { background: rgba(91, 157, 255, .15); }
+#dirlist .dir-item:hover { background: rgba(110, 168, 255, .15); }
 #dirlist .dir-empty { padding: 10px; font-size: 12.5px; color: var(--dim); }
 #dirmodal .drow {
   display: flex; gap: 10px; align-items: center; margin-top: 12px;
@@ -1830,3 +1843,212 @@ button.danger:disabled { opacity: .55; cursor: default; }
   display: flex; align-items: center; justify-content: center; gap: 9px;
   padding: 48px 16px; font-size: 13px; color: var(--dim);
 }
+
+/* ============================================================================
+   视觉重设计 v2（2026-12-08 · UI 专项）
+   ----------------------------------------------------------------------------
+   目标：从「灰底方块」升级为「有深度、有呼吸感」的现代界面。
+   原则：
+   ① 零 DOM / 零 JS 钩子改动 —— 只加选择器与令牌，不动任何 id/class 语义，
+      不破坏既有 @media 断点逻辑（本块全部放在断点规则之后，靠层叠覆盖）。
+   ② 深度靠「面 + 光 + 动」而非线框堆叠：环境光晕、玻璃质感、发丝高光、
+      入场/悬停微动效，减少生硬边框。
+   ③ 尊重 prefers-reduced-motion（见文末）与既有 640/900 手机档。
+   ============================================================================ */
+
+/* ---- 动效关键帧（全局复用）---- */
+@keyframes osFadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes osPop { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+/* osSheen 已删：骨架屏实用 skelShimmer，本帧无引用（审查黄-5） */
+@keyframes osGlow { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+
+/* ---- 页面深度：环境光 + 更沉稳的底色层次 ---- */
+body {
+  background:
+    radial-gradient(1200px 620px at 88% -8%, rgba(143, 123, 255, .10), transparent 60%),
+    radial-gradient(900px 520px at -6% 4%, rgba(110, 168, 255, .09), transparent 55%),
+    var(--bg);
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+/* 侧栏：轻玻璃化，右缘一道柔光分隔，与正文拉开层级。
+   🔴 只限桌面/平板档：手机档 #side 是全屏抽屉，原设计无边框无阴影
+   （app.css:1325 border-right:none），且 backdrop-filter 在低端安卓
+   参于折叠 margin-left 动画逐帧合成、代价可观——一并关掉。 */
+@media (min-width: 641px) {
+  #side {
+    background: var(--glass);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    border-right: 1px solid var(--line-soft);
+    box-shadow: 1px 0 0 rgba(110, 168, 255, .05), 8px 0 30px -20px rgba(0, 0, 0, .8);
+  }
+}
+/* #main 顶部淡光**只限桌面/平板档**：手机档 #main 是 fixed 覆盖层，
+   必须保持实色 var(--bg) 遮住底下的列表（原规则在手机 media 段），
+   半透明渐变会让列表内容从抽屉后面透出来。 */
+@media (min-width: 641px) {
+  #main { background: linear-gradient(180deg, rgba(255, 255, 255, .012), transparent 260px); }
+}
+
+/* ---- 品牌标题：渐变文字只作用于 .brand 本身；标题内按钮保持实色 ---- */
+#head h1 .brand {
+  font-weight: 680; letter-spacing: .2px;
+  color: transparent; background: var(--grad-brand);
+  -webkit-background-clip: text; background-clip: text;
+}
+/* .blogo 在 .brand 内会继承 transparent 文字色，必须显式恢复着色 */
+#head h1 .blogo {
+  color: #f2c14e; -webkit-text-fill-color: currentColor;
+  filter: drop-shadow(0 0 6px rgba(110, 168, 255, .5));
+}
+#newbtn {
+  border: none; color: #0d1220;
+  background: var(--grad-accent); font-weight: 650;
+  box-shadow: var(--glow-accent);
+}
+#newbtn:hover { filter: brightness(1.08); box-shadow: 0 0 22px -2px rgba(110, 168, 255, .6); }
+
+/* ---- 搜索框：聚焦发光 + 平滑 ---- */
+#search, #smode, #fbtn { transition: border-color .16s var(--ease), box-shadow .16s var(--ease), background .16s; }
+#search:focus { box-shadow: 0 0 0 3px rgba(110, 168, 255, .14); }
+
+/* ---- 筛选 chip：胶囊 + 选中渐变 + 悬停浮起 ---- */
+.tchip { transition: background .16s, border-color .16s, color .16s, transform .12s var(--ease); border-radius: var(--r-pill); }
+/* 位移悬停统一收进下方 @media (hover:hover)，此处不再重复 */
+.tchip.on.all { background: var(--grad-accent); box-shadow: var(--glow-accent); }
+
+/* ---- 列表行：悬停浮起 + 选中左轨 ----
+   基础 transition 保留（原 163 行只有 background/border 两项，补齐
+   transform/box-shadow 让悬停不跳变）；悬停位移只给真 hover 设备。
+   🔴 触屏自报 hover 的浏览器（小米自带等）会在 :active 按压时命中
+   :hover，列表行横向跳动 =「点一下就跑」误触感。原有手机档
+   `.item:hover{background:none}` 同此顾虑，一并收进 (hover:hover)。 */
+.item { transition: background .16s, border-color .16s, transform .16s var(--ease), box-shadow .16s; }
+/* 🔴 黄-4：条件收紧为 (hover:hover) and (min-width:641px)。
+   自报 hover 的触屏（小米自带浏览器等）在 :active 按压时命中 :hover；
+   叠加 min-width 后手机档完全不沾，旧 ≤640 块的 `.item:hover{background:none}`
+   （app.css:1396 附近）继续兜底，「点一下列表行右跳」不会复活。 */
+@media (hover: hover) and (min-width: 641px) {
+  .item:hover { background: rgba(255, 255, 255, .05); transform: translateX(2px); box-shadow: var(--sh-1); }
+  .tchip:hover { transform: translateY(-.5px); }
+  #newbtn:hover { transform: translateY(-.5px); }
+  .rmcard:hover { transform: translateY(-2px); }
+}
+.item.active {
+  background: linear-gradient(90deg, rgba(110, 168, 255, .14), var(--panel2) 46%);
+  border-color: rgba(110, 168, 255, .28);
+  box-shadow: var(--hair), inset 3px 0 0 var(--accent);
+}
+.item .badge { border-radius: var(--r-pill); font-weight: 650; letter-spacing: .2px; }
+.b-codex { background: linear-gradient(135deg, #c98200, #a86b00); }
+.b-claude { background: linear-gradient(135deg, #9163d4, #7c4dbd); }
+.b-pi { background: linear-gradient(135deg, #35a384, #2b8a6e); }
+.b-dsh { background: linear-gradient(135deg, #5f70ec, #4a5bd6); }
+.b-hermes { background: linear-gradient(135deg, #cf6249, #b8543f); }
+
+/* ---- 顶栏：玻璃吸顶 ---- */
+#bar {
+  background: var(--glass);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+/* ---- 按钮：主色渐变、悬停微光、按压回弹 ---- */
+button { transition: background .16s, border-color .16s, color .16s, box-shadow .16s, transform .1s var(--ease); }
+button:active { transform: translateY(1px) scale(.99); }
+button.primary {
+  background: var(--grad-accent); border: none; color: #0d1220;
+  font-weight: 650; box-shadow: var(--glow-accent);
+}
+button.primary:hover { background: var(--grad-accent); filter: brightness(1.08); box-shadow: 0 0 22px -2px rgba(110, 168, 255, .6); }
+/* 🔴 红-2：必须补 background —— 旧 484 行 hover 深蓝渐变同特异性仍在层叠，
+   不覆盖则悬停时深字 #0d1220 落回旧渐变、对比度跌至 3.8:1 不达 AA，
+   且视觉从亮蓝靓跳回旧蓝。补声明后 brightness 最暗端仍 ≥5:1。 */
+
+/* ---- 消息：悬停竖线点亮、气泡阴影 ----
+   🔴 不给 .msg 加整体入场动画：renderChat 是全量重绘，流式回合每次
+   repaintLive 也会重建 DOM —— 逐条 fadeIn 会让长会话每帧都在「闪屏」，
+   还把既有的 .msg.hitflash 定位动画搅成背景噪音。入场感只给弹窗/全屏视图。 */
+.msg .bubble { transition: box-shadow .18s, border-color .18s; }
+@media (hover: hover) { .msg:hover .msgcopy { transform: translateY(-1px); } }
+.msg.user .bubble { box-shadow: var(--sh-1), inset 0 1px 0 rgba(255, 255, 255, .05); }
+.msg.live .bubble { box-shadow: var(--hair), inset 0 0 0 1px rgba(88, 201, 138, .22); animation: osGlow 2.2s ease-in-out infinite; }
+
+/* ---- 代码块：头部条 + 悬停描边 ---- */
+.bubble.md .codeblk { transition: border-color .16s, box-shadow .16s; }
+.bubble.md .codeblk:hover { border-color: rgba(110, 168, 255, .3); box-shadow: var(--sh-1); }
+.bubble.md .codehead { background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .02)); }
+
+/* ---- 输入栏：玻璃悬浮 + 聚焦发光 ---- */
+/* 🔴 红-1：backdrop-filter 使 #inputbar 变成堆叠上下文（z:auto 落入根上下文
+   第 6 层），内部 ddlist 的 z:60 被困住，会被 #navfab(8)/#outline(8)/#bar(4)
+   反压。flex item 无需 position 即可用 z-index：z9 高于 fab/outline/bar，
+   低于 modal(9 DOM 靠后仍压住它)/delmodal(10)/dirmodal(11)/roommodal(60)。 */
+#inputbar {
+  z-index: 9;
+  background: var(--glass-2);
+  backdrop-filter: blur(16px) saturate(1.25);
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  border-top: 1px solid var(--line-soft);
+  box-shadow: 0 -8px 30px -18px rgba(0, 0, 0, .9);
+}
+#inputbar textarea:focus { box-shadow: 0 0 0 3px rgba(110, 168, 255, .16), var(--sh-1); }
+
+/* ---- 自定义下拉：弹出层玻璃 + 渐入 ---- */
+#inputbar .ddlist {
+  background: var(--glass-2);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  border-color: rgba(110, 168, 255, .18);
+  box-shadow: var(--sh-3);
+  animation: osPop .16s var(--ease) both;
+}
+#inputbar .ddopt.sel { background: linear-gradient(90deg, rgba(110, 168, 255, .22), rgba(143, 123, 255, .12)); color: #cfe0ff; }
+
+/* ---- 浮层菜单 / 弹窗：入场动画 + 玻璃遮罩 ---- */
+#mainmenu, #barmenu { animation: osPop .15s var(--ease) both; box-shadow: var(--sh-3); }
+#modal, #delmodal, #dirmodal, #roommodal, #memmodal {
+  background: rgba(8, 10, 15, .55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+#modal .box, #delmodal .box, #dirmodal .box, .rbox, .pal {
+  animation: osFadeUp .24s var(--ease) both;
+  box-shadow: var(--sh-3);
+  border-color: var(--line);
+}
+.rbox { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg); }
+
+/* ---- 命令面板 / Toast：玻璃化 ---- */
+.pal { background: var(--glass); backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3); }
+#toast {
+  background: var(--glass-2); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-color: rgba(110, 168, 255, .25); box-shadow: var(--sh-3);
+  transform: translate(-50%, 8px); transition: opacity .25s var(--ease), transform .25s var(--ease);
+}
+#toast.show { transform: translate(-50%, 0); }
+
+/* ---- 全屏视图（网关 / 增强 / 群聊）：顶部渐隐入场 ----
+   注意：#gwbar/#toolsbar/#roombar 的玻璃底与 tab.on 渐变**不在这里写**——
+   gateway/tools/room.css 在 index.html 里晚于 app.css 加载，同特异性会被
+   它们赢回（审查黄-2），对应规则已搬进各自 CSS 末尾。 */
+#gwview, #toolsview, #roomview { animation: osFadeUp .26s var(--ease) both; }
+#gwsw.on { box-shadow: 0 0 14px -3px rgba(111, 206, 127, .6); }
+.gwcard, .todo-row, .rmcard { transition: border-color .16s, box-shadow .16s, transform .16s var(--ease); }
+.gwcard:hover, .rmcard:hover { box-shadow: var(--sh-2); }
+
+/* ---- 滚动条：更细、悬停变亮 ---- */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #46506a; border: 2px solid transparent; background-clip: padding-box; }
+
+/* ---- 动效降级：系统级「减少动态效果」时全部关动效，位置即终态 ---- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+

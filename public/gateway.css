@@ -378,3 +378,13 @@ html.gw-open #navfab, html.gw-open #handle, html.gw-open #outline { display: non
   .gwpicker { width: calc(100vw - 16px); max-height: 56vh; }
   .gwep .r .k { width: 74px; font-size: 12px; }
 }
+
+/* ---- 视觉重设计 v2（本文件晚于 app.css 加载，同特异性规则必须在
+   此处补写才能生效——app.css 末尾追加块对 #gwbar/#gwtabs 的覆盖
+   会被本文件赢回，已移除，改在这里落地）---- */
+#gwbar {
+  background: var(--glass);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+}
+#gwtabs button.on { background: var(--grad-accent); border-color: transparent; color: #0d1220; }

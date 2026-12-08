@@ -126,6 +126,12 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - resume 前 `lsof -F pc` 查同类进程句柄，只认「命令行名含当前工具名」的进程（tail/编辑器不算）；Windows 无 lsof 等价物 → 返回「无法检测」静默放行（误报阻塞比漏报更糟）。
 - 移交简报是自包含纯文本（最近 12 轮 × 900 字 + 文件清单），跨工具续接不依赖对方能读源文件。
 
+### 3.9 视觉重设计 v2：令牌驱动 + 末尾追加覆盖
+
+- **背景**：界面观感呆板，需要现代化（深空底色、渐变、玻璃、动效），但前端与 DOM/JS 钩子耦合深（`renderChat` 全量重绘、`classList` 状态机、内联样式），大改样式表风险高。
+- **方案**：只改样式、零 DOM/JS 改动。① `:root` 设计令牌整体重写（`--bg/--panel/--accent` + 新增 `--grad-accent/--glass/--sh-1..3/--ease`），全文件既有的 `var()` 引用自动跟随；② 新观感集中写在 `app.css` 文件末尾「视觉重设计 v2」追加块，靠同特异性后写覆盖既有规则；③ 强调色全局替换（`#5b9dff→#6ea8ff`）同步进 `room.css`、`tools.js` 的 `AGENT_COLORS`、`index.html` theme-color、manifest。
+- **取舍**：追加块策略的代价是层叠陷阱多（详见 README 踩坑备忘「视觉重设计」条目）——`backdrop-filter` 造堆叠上下文、hover 部分属性覆写漏底、后加载 CSS 覆盖失效，全部经子 agent 审查 + Playwright 实测逐条修复。位移型 hover 统一收进 `@media (hover:hover) and (min-width:641px)`；`prefers-reduced-motion` 兜底块（`!important`）拦住全部新动画且 to 帧均为终态，不会留下隐形元素。不给 `renderChat` 重绘的消息区加逐条入场动画（会整屏闪 + 干扰 hitflash 定位）。
+
 ## 4. 数据文件布局
 
 全部在 `~/.config/opensession/`（`OPENSESSION_HOME` 无关，跟随 `$HOME`）：

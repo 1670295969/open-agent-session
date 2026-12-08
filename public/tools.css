@@ -250,3 +250,11 @@ table.usage-tbl td.day { color: var(--txt); }
   .dl { font-size: 11px; }
   .fan-grid { grid-template-columns: 1fr; }
 }
+
+/* ---- 视觉重设计 v2（本文件晚于 app.css 加载，同特异性规则必须在此补写）---- */
+#toolsbar {
+  background: var(--glass);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+}
+#tooltabs button.on { background: var(--grad-accent); border-color: transparent; color: #0d1220; }

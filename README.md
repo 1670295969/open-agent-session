@@ -1669,6 +1669,20 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
 - **气泡去掉 `pre-wrap` 后连带影响流式消息**：`embed.js` 的 `appendLiveMsg` 原来靠 `pre-wrap`
   保留换行，现在改 Markdown 后要显式加 `.raw`，并且流式结束后一次性 `mdToHtml()` 转换
   （边打字边解析会闪烁）。
+- **视觉重设计（v2）只改样式不动 DOM/JS**：新观感全部靠 `:root` 令牌重写 + 文件末尾追加块层叠覆盖实现，
+  不新增 JS 生成的 class、不碰 `renderChat`。几个 CSS 层叠/合成的坑（子 agent 审查逐条核实后修复）：
+  - **`backdrop-filter` 会凭空造堆叠上下文**：给 `#inputbar` 加毛玻璃后它变成 `z:auto` 上下文，
+    内部 `.ddlist`（`z:60`）被困住、反被 `#navfab`/`#outline`（`z:8`）压住 → 补 `z-index:9` 复原层序。
+  - **同特异性 hover 只覆写部分属性会「漏底」**：`button.primary:hover` 若只写 `filter` 不写 `background`，
+    旧深蓝渐变仍生效，新深字压上去对比度跌到 3.8:1（不达 WCAG AA）→ hover 必须把 `background` 一起重写。
+  - **位移型 hover 要收进 `@media (hover:hover) and (min-width:641px)`**：小米类自报 hover 的触屏
+    同时满足 `hover:hover` 与窄屏，否则点一下列表行会右跳 2px、按压残影复活。
+  - **`renderChat` 每次全量重绘消息 DOM**：不能给 `.msg` 加逐条入场动画（整屏反复闪 + 干扰
+    `.msg.hitflash` 定位闪烁）；入场感只保留在一次性挂载的弹窗/全屏视图上。
+  - **「末尾追加覆盖」策略对后加载的 CSS 失效**：`gateway.css`/`tools.css`/`room.css` 在 `index.html`
+    排在 `app.css` 之后，同名规则后表获胜 → 跨文件的新样式（tab 渐变、bar 玻璃）必须搬进各自 CSS 末尾。
+  - **手机档 `#side` 是全屏抽屉**：追加块的右缘 1px 亮线 + 辉光 + `backdrop-filter` 要限定
+    `@media (min-width:641px)`，否则违背「列表铺满无边框」且低端安卓折叠动画逐帧合成开销大。
 
 ## 许可证
 
