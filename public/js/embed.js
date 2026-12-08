@@ -296,6 +296,60 @@ function markSettled(bubble) {
   if (box) box.classList.remove("live");
 }
 
+/* ---- 在途回合「现场」登记（2026-12-08）----
+   问题：回合与连接早已解耦（runs.js），但界面气泡是 #main 里的 DOM 节点——
+   切去看别的会话时 renderChat 重建 #main，在途气泡连带被摘掉；回来只剩
+   历史正文，没有「思考中」没有 ⏹，用户以为思考停了（BOSS 实报）。
+   方案：开流时把气泡节点（用户条+助手条）连同累计状态 st 登记进
+   state.liveCards。节点被 innerHTML 冲掉无所谓——引用还在，流的增量照常
+   攒进 st.live/st.think（consumeStream 的 isConnected 守卫让它不再写游离
+   节点）；回到归属会话时 renderChat 尾部调 reattachLiveCards 把节点原样
+   挂回 #chat、补画断连期间的增量、恢复 busy/⏹。回合终态一律销账。
+   owner：恢复回合 = 会话 file；新建/分身/移交 = 草稿（空串），早期 created
+   拿到真实 file 后改挂到该会话上（点进新会话即可续看直播）。 */
+let _cardSeq = 0;
+function beginLiveCard(st, owner, bubbles, kind) {
+  const wraps = (bubbles || []).map((b) => b && b.parentElement).filter(Boolean);
+  const bubble = bubbles && bubbles.length ? bubbles[bubbles.length - 1] : null;
+  const rec = { key: "c" + (++_cardSeq), owner: owner || "", wraps, bubble, st, kind: kind || "" };
+  state.liveCards.set(rec.key, rec);
+  return rec;
+}
+function endLiveCard(rec) { if (rec) state.liveCards.delete(rec.key); }
+function liveCardFor(owner) {
+  if (!owner) return null;
+  for (const rec of state.liveCards.values()) if (rec.owner === owner) return rec;
+  return null;
+}
+/* 重挂后补画：live/think 都是累计全文，整体重刷即可，无需 diff。 */
+function repaintLive(rec) {
+  const st = rec.st, bubble = rec.bubble;
+  if (!bubble) return;
+  bubble.textContent = st.live || "";
+  if (st.think) {
+    const tb = ensureThinkBox(bubble, st.live);
+    if (tb) tb.textContent = st.think;
+  }
+}
+function reattachLiveCards(owner) {
+  const rec = liveCardFor(owner);
+  if (!rec) return false;
+  const chat = document.getElementById("chat");
+  if (!chat) return false;
+  let moved = false;
+  for (const n of rec.wraps) {
+    if (!n.isConnected) { chat.appendChild(n); moved = true; }
+  }
+  if (!moved) return false;
+  repaintLive(rec);
+  if (rec.st.runId) {
+    state.curRunId = rec.st.runId;
+    setEmbedBusy(true);   // 恢复输入排队态与 ⏹
+  }
+  scrollChatBottom();
+  return true;
+}
+
 /* 流结束后把思考块定型：转 Markdown（与正文渲染一致），并收起成一行摘要。
    流式期间是纯文本 + 展开，因为边打字边解析会闪；收尾一次成型最稳。 */
 function settleThink(bubble, think) {
@@ -470,14 +524,30 @@ async function driveEmbedStream(firstUrl, firstInit, st, bubble, onCreated) {
    created 是新建会话成功后后端回的 { tool, id, file }（恢复模式恒为 null），
    errs 是后端发过的错误文案（用于收尾叙述）。
    抽成函数是因为「页面内恢复」和「页面内新建」走的是同一条流，
-   差别只在于消息发送前/后怎么处理，不必复制一遍 reader 循环。 */
-async function runEmbedStream(body, bubble, onCreated) {
+   差别只在于消息发送前/后怎么处理，不必复制一遍 reader 循环。
+   opts: { owner, bubbles } —— 在途现场登记参数（见上方 beginLiveCard）。 */
+async function runEmbedStream(body, bubble, onCreated, opts) {
   const st = { live: "", think: "", created: null, errs: [], runId: "", seq: 0 };
   state.curRunId = "";
-  await driveEmbedStream(
-    "/api/embed",
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
-    st, bubble, onCreated);
+  const rec = opts ? beginLiveCard(st, opts.owner, opts.bubbles || [bubble]) : null;
+  const wrapCreated = rec ? (c) => {
+    // 新建回合拿到真实 file 后，把草稿卡改挂到该会话上：
+    // 用户切去别的界面再点进这条新会话，气泡能原样回来。
+    if (c && c.file) rec.owner = c.file;
+    if (onCreated) onCreated(c);
+  } : onCreated;
+  try {
+    await driveEmbedStream(
+      "/api/embed",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+      st, bubble, wrapCreated);
+  } finally {
+    if (rec) endLiveCard(rec);
+    // 回合终态统一销 busy：reattachLiveCards 挂回现场时置过 setEmbedBusy(true)，
+    // 而 createInPage/forkInPage/hoResumeInPage 自己不管 busy——不在这清的话，
+    // 流跑完后输入栏永远停在「排队」态。sendEmbed 后面还会再置一次，无害。
+    if (state.embedBusy) setEmbedBusy(false);
+  }
   settleThink(bubble, st.think);
   return { live: st.live, think: st.think, created: st.created, errs: st.errs };
 }
@@ -548,22 +618,33 @@ async function restoreRun() {
   // 新建/分身续播的本职是建会话，占位与徽章同语义；恢复续播仍是「思考中」
   const bubble = appendLiveMsg("assistant",
     (m.create || m.fork) ? "创建中，请稍候…" : "思考中…", "");
+  // 续播气泡的用户消息一并登记：切走时整行随气泡进现场，切回来原样挂回
+  const userBubble = document.querySelector("#chat .msg.user .bubble");
   const st = { live: "", think: "", created: null, errs: [], runId: ctx.runId, seq: 0 };
   state.curRunId = ctx.runId;
+  // 刷新接回的回合同样要登记现场：否则接回后用户再切走，气泡又被重建冲掉，
+  // 回来照样「像停了」。owner 与草稿/会话语义保持一致（新建/分身先挂草稿，
+  // created 带回 file 后由 wrapCreated 改挂真会话）。
+  const rec = beginLiveCard(st, (m.create || m.fork) ? "" : m.file, [userBubble, bubble].filter(Boolean), "restore");
+  const wrapCreated = (c) => {
+    if (c && c.file) rec.owner = c.file;
+    const badge = document.getElementById("livebadge");
+    if (badge && c.id) badge.textContent = "● 已落盘 " + String(c.id).slice(-8);
+    if ((m.create || m.fork)) adoptCreated(c, m.fork ? "已分身" : "已创建");
+  };
   // 续播期间同样置 busy：否则用户此刻发消息会并发第二个 /api/embed 回合，
   // 两个流往同一个会话文件里写，界面就串台了（与 sendEmbed 的互斥一致）。
   setEmbedBusy(true);
   try {
     await driveEmbedStream(
       "/api/run/attach?runId=" + encodeURIComponent(ctx.runId) + "&since=0",
-      { method: "GET" }, st, bubble, (c) => {
-        const badge = document.getElementById("livebadge");
-        if (badge && c.id) badge.textContent = "● 已落盘 " + String(c.id).slice(-8);
-      });
+      { method: "GET" }, st, bubble, wrapCreated);
   } catch (e) {
     if (bubble && bubble.isConnected) {
       appendLiveMsg("assistant", "⚠ 续播失败: " + (e.message || e), "errmsg");
     }
+  } finally {
+    endLiveCard(rec);
   }
   setEmbedBusy(false);
   if (bubble && bubble.isConnected) markSettled(bubble);
@@ -571,7 +652,10 @@ async function restoreRun() {
     bubble.innerHTML = mdToHtml(st.live);
     bubble.classList.remove("raw");
   }
-  if (st.created) return afterCreate(st.created);
+  if (st.created) {
+    if (await settleCreated(st.created)) { clearRunCtx(); return; }
+    return afterCreate(st.created);
+  }
   if (!st.live && !st.think) {
     const wrap = bubble && bubble.parentElement;
     if (wrap) wrap.remove();
@@ -662,7 +746,7 @@ async function sendEmbed() {
   closeDD();
   if (ta) ta.value = "";
 
-  appendLiveMsg("user", text);
+  const userBubble = appendLiveMsg("user", text);
   const bubble = appendLiveMsg("assistant", "思考中…", "");
 
   let live = "", think = "";
@@ -671,7 +755,9 @@ async function sendEmbed() {
       tool: owner.tool, id: owner.id, file: owner.file,
       cwd: owner.cwd, message: text,
       model: state.selModel, effort: state.selEffort,
-    }, bubble);
+    }, bubble, null,
+      // 现场登记：切走再回来气泡原样挂回（含用户这条），见 beginLiveCard
+      { owner: owner.file, bubbles: [userBubble, bubble] });
     live = r.live;
     think = r.think || "";
   } catch (e) {
@@ -798,6 +884,7 @@ async function forkInPage() {
       " · 首条消息跑完后自动切换</div></div></div>";
   $("#main").innerHTML = bar + '<div id="chat"></div>';
   appendLiveMsg("user", message);
+  const userBubble = document.querySelector("#chat .msg.user .bubble");
   const bubble = appendLiveMsg("assistant", "分身创建中，请稍候…", "");
 
   let live = "", think = "", created = null, failed = "";
@@ -811,7 +898,8 @@ async function forkInPage() {
         created = c;
         const badge = document.getElementById("livebadge");
         if (badge) badge.textContent = "● 已落盘 " + String(c.id || "").slice(-8);
-      });
+        adoptCreated(c, "已分身");
+      }, { owner: "", bubbles: [userBubble, bubble] });
       live = r.live;
       think = r.think || "";
       created = r.created || created;
@@ -835,6 +923,8 @@ async function forkInPage() {
     bubble.classList.remove("raw");
   }
 
+  // 已 adopt 进真会话（视图就是它）→ 重载完整正文收尾；否则交回 afterCreate。
+  if (created && await settleCreated(created)) return;
   if (created) return afterCreate(created);
 
   // 没拿到新会话：给出明确收尾，别停在「分身中」假状态
@@ -869,11 +959,64 @@ function appendNewChat(draft) {
   appendLiveMsg("user", draft.message);
 }
 
+/* 拿到 created（文件已落盘）就立刻把视图从「创建中」草稿切进真会话，
+   不等首条消息跑完（2026-12-08，BOSS 实报「创建中显示太久像卡死」）。
+   后端现在是早期 created：CLI 一落盘（实测几秒）就回事件，用户几乎马上
+   能看到带输入栏的会话页 + ⏹，「思考中」气泡原样搬进新页面继续直播，
+   回合结束再 openSession 重载一次即为完整正文。
+   历史故意不拉（msgs=[]）：落盘文件里可能已有本轮的部分消息，和 live
+   气泡并存会重复显示；终态重载会补齐。
+   只在用户仍停在草稿视图时切（active 非空 = 他自己点开过别的会话，不抢）。
+   失败静默：切不过去没关系，回合结束后的 afterCreate 是兜底。 */
+let _adopted = null;
+async function adoptCreated(c, kindLabel) {
+  if (!c || !c.file || state.active) return false;
+  try {
+    state.sessions = await (await fetch("/api/sessions?force=1")).json();
+    const hit = (state.sessions || []).find((s) => s.file === c.file) ||
+      (state.sessions || []).find((s) => s.id && c.id && s.id === c.id);
+    if (!hit) return false;
+    renderList();
+    updateStats();
+    // 现场登记的归属先改到新会话，再重建视图 —— renderChat 尾部
+    // reattachLiveCards 会据此把在途气泡挂回来。
+    const rec = liveCardFor("");
+    if (rec) rec.owner = hit.file;
+    _adopted = hit.file;
+    state.active = hit;
+    state.msgs = [];
+    state.loadErr = "";
+    state.loading = false;
+    state.embedOpen = true;
+    renderChat();
+    const badge = document.getElementById("livebadge");
+    if (badge) {
+      badge.style.display = "inline-flex";
+      badge.textContent = "● " + (kindLabel || "已创建") + " · 首轮进行中";
+    }
+    toast("会话已创建，正文正在页面内继续生成");
+    return true;
+  } catch { return false; }
+}
+
+/* 回合终态收尾选择：已 adopt 进真会话 → 重载完整正文；用户切走了 →
+   交回 afterCreate 的「不打扰」路径。 */
+async function settleCreated(created) {
+  if (_adopted && state.active && state.active.file === _adopted) {
+    _adopted = null;
+    await openSession(state.active);
+    return true;
+  }
+  _adopted = null;
+  return false;
+}
+
 async function createInPage({ tool, cwd, message }) {
   state.creating = true;
   appendNewChat({ tool, cwd, message });
   // 占位文案与徽章同步用「创建中」语义：这条回合的本职是**建会话**，
   // 说「思考中…」会让用户以为模型在答题，而实际此刻多半卡在 CLI 启动/落盘。
+  const userBubble = document.querySelector("#chat .msg.user .bubble");
   const bubble = appendLiveMsg("assistant", "创建中，请稍候…", "");
   let live = "", think = "", created = null, failed = "";
 
@@ -887,8 +1030,9 @@ async function createInPage({ tool, cwd, message }) {
       }, bubble, (c) => {
         created = c;
         const badge = document.getElementById("livebadge");
-        if (badge) badge.textContent = "● 已落盘 " + c.id.slice(-8);
-      });
+        if (badge) badge.textContent = "● 已落盘 " + String(c.id || "").slice(-8);
+        adoptCreated(c, "已创建");
+      }, { owner: "", bubbles: [userBubble, bubble] });
       live = r.live;
       think = r.think || "";
       created = r.created || created;
@@ -919,6 +1063,9 @@ async function createInPage({ tool, cwd, message }) {
     bubble.classList.remove("raw");
   }
 
+  // 已 adopt 进真会话（视图就是它）→ 重载完整正文收尾；
+  // 否则交回 afterCreate（用户切走 = 只提示不抢视图，没找到 = stuck 兜底）。
+  if (created && await settleCreated(created)) return;
   if (created) return afterCreate(created);
 
   // 创建期间用户已切到别的会话：草稿视图已被换掉，别再往人家页面上贴失败卡片

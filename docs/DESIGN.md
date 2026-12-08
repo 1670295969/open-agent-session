@@ -63,6 +63,18 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **方案**：回合挂到进程级 `RUNS` Map，事件带自增 `seq` 进缓冲；连接只是订阅者。重连 `attach?runId=&since=` 先补发再续流；结束的回合保留 10 分钟供取结果；终止只有显式 `run/stop` 一条路。
 - **取舍**：缓冲占内存（回合正文量级，可接受）；换来断线语义正确 + 「创建完成免刷新」。
 
+### 3.2.1 早期 created：会话落盘即切页，不等回合终态
+
+- **背景**（2026-12-08 BOSS 实报）：手机端「页内创建」的「创建中」要挂到首条消息整轮跑完（几分钟）才消失，像卡死。根因在后端——`created` 事件在 `finish()` 里才 `awaitSessionFile` + 发；而各家 CLI 的会话文件回合开始几秒内就落盘（claude `--session-id` 预定、pi `--session` 路径预定、codex `thread.started` 秒级回带、dsh `session` 事件秒级回带）。
+- **方案**：`runAgentTurn` 对 create/fork 加 2s 间隔的 `adapter.locate` 轮询（实测单轮 0.04~0.06s，成本可忽略），**existsSync 验证文件真实存在**才发早期 created；finish 终态与 earlyCreated 比对去重。前端 `adoptCreated` 把草稿视图就地变形为真会话页。
+- **取舍**：轮询 vs 各家事件语义不一（预定路径≠已落盘）→ 统一用 existsSync 收敛，宁晚不虚；**不用「id 一确定就发」**——创建最终失败时不能把不存在的会话 adopt 成带输入栏的死页。历史故意不预拉（`msgs=[]`）：落盘文件可能已含本轮部分消息，与 live 气泡重复，终态重载补齐。
+
+### 3.2.2 liveCards：在途回合的前端现场登记
+
+- **背景**（同上实报）：回合与连接已解耦，但气泡是 #main 的 DOM 节点，切会话时 `renderChat` 整体重建把在途气泡摘掉——回来没 ⏹/排队态，用户以为思考停了，做出「再发一条」的错误判断。
+- **方案**：`state.liveCards`（Map）登记 {st, 节点 wraps, owner}；开流登记、回合终态销账；`renderChat` 尾部按当前会话 file 反查 `reattachLiveCards` 把节点原样放回并整体 repaint（st 里是累计全文，重刷即可，无需 diff）、恢复 curRunId 与 busy 态。owner 语义：恢复回合=会话 file、新建草稿=""（created 带回 file 后改挂真会话）。五个入口（send / create / fork / hoResume / restoreRun 续播）全接。
+- **取舍**：DOM 节点托管（挂回的是原节点而非重画）→ 换来零信息丢失与滚动位置自然；代价是 `runEmbedStream` finally 必须统一 `setEmbedBusy(false)` 兜底，否则 reattach 置的排队态在流结束后永久残留（实测踩到）。
+
 ### 3.3 群聊：串行泵 + resume 成员
 
 - **成员 = 真实 agent 会话**：首次发言 create，`created` 回带 `{id,file}` 绑定进房间文件；之后全部 resume，房间只补投 `seq > lastSeq` 的 gap + 黑板增量。**不重发全量历史**——省 token，且各家 CLI 自己的历史压缩机制继续生效。

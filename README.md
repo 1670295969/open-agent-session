@@ -20,7 +20,7 @@
 |---|---|---|
 | 会话聚合查看 | 扫描五家 CLI（codex / claude / pi / dsh / hermes）的会话文件，统一列表 / 正文 / 思考 / 工具调用渲染 | `lib/scanners/`、`lib/parsers/` |
 | 全文搜索 / 提问导航 | 跨会话搜正文+思考+命令；长会话按提问跳转 | `lib/search.js`、`public/js/outline.js` |
-| 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播 | `lib/embed/`（含 `runs.js`） |
+| 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播；早期 created 秒级切页 + 切走现场挂回 | `lib/embed/`（含 `runs.js`） |
 | 终端恢复 / 新建 | 拉起系统终端执行各家 resume / new 命令 | `lib/terminal*.js` |
 | 会话移交 | 把任意会话压缩成自包含交接简报，跨工具续接 | `lib/handoff.js` |
 | 占用检测 + 分身 | resume 前查同类进程是否持有会话文件；被占时引导 fork 分身继续 | `lib/occupancy.js` |
@@ -434,7 +434,7 @@ opensession/
         ├── del.js               删除：确认弹窗、多选批量、回收站交互
         ├── chat.js              右侧正文：Markdown 消息渲染（全文不分页）、顶部操作
         ├── peek.js              文件预览弹窗：文本 / 图片 / 目录、行号定位、编辑器打开
-        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、关闭接管弹窗
+        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、早期 created 自动切页、liveCards 切走现场挂回、关闭接管弹窗
         ├── outline.js           提问导航（大纲）：只列用户提问，点击/Alt+↑↓ 跳转
         ├── newmodal.js          新建会话弹窗（终端 / 页面内两条路径）
         ├── dirpicker.js         工作目录选择器（/api/browse 列子目录）
@@ -1398,6 +1398,20 @@ magpie 的做法是 `model.provider` 换名字、`model.default` 换模型名，
 - 前端重连 `GET /api/run/attach?runId=&since=` 先补发漏掉的再续流，**不重不漏**。
 - 已结束回合保留 10 分钟（`KEEP_DONE_MS`）供断线方回来取 `created` 等结果。
 - 显式终止只有一条路：`POST /api/run/stop`（用户点 ⏹），不再有「断线即杀」。
+
+## 早期 created + 在途现场挂回（2026-12-08）
+
+手机端两个实报问题的修复，一后端一前端：
+
+**1. 「创建中」挂太久**——旧实现 `created` 事件要等整条首条消息回合跑完（`finish()` 里才 `awaitSessionFile`）才发，首轮动辄几分钟。现在 `runAgentTurn` 在 create/fork 且调用方带 `onCreated` 时，spawn 后每 2s 调一次 `adapter.locate(state)` 轮询（最多 30 拍 60s），**必须 `fs.existsSync(loc.file)` 验证文件真实落盘**才发早期 created + `invalidateSessions()`。实测 pi 建会话 8 秒即收到 created（回合本身 31 秒）。pi 的 locate 在非 fork 分支直接回预定路径，文件可能还没写——existsSync 统一挡掉这种假阳性。finish 终态补一拍与 `earlyCreated` 比对 `{id,file}` 去重，避免重复 created 让前端徽标闪、白跑 afterCreate。前端收到带 file 的早期 created → `adoptCreated` 把「创建中」草稿视图**就地变形**为真会话页（强扫列表找到会话、`state.active=hit / msgs=[] / embedOpen=true` 后直接 `renderChat()`——不走 openSession，它置 `msgs=null` 会让 renderChat 早返回不画输入栏），「思考中」气泡经现场登记无缝搬入，回合终态 `settleCreated` 再 openSession 重载补齐完整正文。
+
+**2. 切走再回来「思考中」消失**——回合与连接早已解耦（runs.js），但前端气泡是 #main 的 DOM 节点，`renderChat` 整体 innerHTML 重建把在途气泡摘掉，回来没 ⏹/排队态，用户误判回合已停。现在 `state.liveCards = Map`：开流时 `beginLiveCard(st, owner, bubbles)` 登记节点外层 wrap 与累计状态 st（consumeStream 的 `isConnected` 守卫下，节点游离时 st 照攒），切回归属会话时 `renderChat` 尾部 `reattachLiveCards(file)` 把节点原样 append 回 #chat 并整体 repaint（live/think 是累计全文，无需 diff）+ 恢复 `state.curRunId` + `setEmbedBusy(true)` 复活排队态与 ⏹。owner 语义：恢复回合=会话 file；新建草稿=""，created 带回 file 后改挂真会话（用户切去点新会话也能挂回）。四个回合入口（sendEmbed / createInPage / forkInPage / hoResumeInPage）+ restoreRun 续播全部登记；`runEmbedStream` 的 finally 统一 `endLiveCard` 销账 + `setEmbedBusy(false)` 兜底（reattach 置的 busy 若无人清会永久残留「排队」态——实测踩到）。
+
+**踩过的坑**：
+
+- 🔴 早期 created 用「文件真实存在」而非「id 一确定就发」：创建最终失败时不能把不存在的会话 adopt 成带输入栏的死页面，草稿视图的「未创建」收尾更诚实。
+- 🔴 adoptCreated 不能走 openSession：它置 `state.msgs=null` → renderChat 的 `!state.msgs` 分支早返回，输入栏和挂接钩子都不执行，气泡也没处挂。
+- 🔴 runEmbedStream 收尾必须清 embedBusy：createInPage/forkInPage/hoResume 自己不管 busy 标志，回合跑完输入栏还停在「排队」就是 bug。
 
 ## 占用检测 + 对话分身（2026-12-07）
 

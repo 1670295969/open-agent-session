@@ -62,6 +62,11 @@ state.prefPages = 1;
 // （/api/run/list 轮询所得，见 embed.js pollPendingRuns）。列表顶部挂
 // 虚拟占位条目，落盘后自动换成真实会话——不用手动刷新。
 state.pendingRuns = [];
+// liveCards: 在途回合的「现场」注册表（key = 归属会话 file 或草稿键）。
+// 切去看别的会话时 renderChat 会重建 #main，在途气泡节点被摘下来存进这里
+// （引用还在，流继续往里写）；回到该会话时原样挂回 —— 修复「切走再回来
+// 思考中没了，以为回合停了」。见 embed.js reattachLiveCard。
+state.liveCards = new Map();
 
 const $ = (s) => document.querySelector(s);
 

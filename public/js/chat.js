@@ -478,6 +478,10 @@ function renderChat() {
     const ta = $("#embed-input");
     if (ta) ta.focus();
   }
+  // 在途回合现场挂回（2026-12-08）：用户切走时 renderChat 重建了 #main，
+  // 「思考中」气泡连同累计状态被存进 state.liveCards；切回来必须原样放回，
+  // 否则页面看起来像"思考停了"，用户会误判回合已结束。见 embed.js。
+  if (typeof reattachLiveCards === "function") reattachLiveCards(s.file);
 }
 
 /* ---------- 分屏对照（借鉴 Orca Split Anything） ----------

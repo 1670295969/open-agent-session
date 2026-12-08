@@ -380,6 +380,7 @@ async function hoResumeInPage() {
   $("#main").innerHTML = bar + '<div id="chat"></div>';
   appendLiveMsg("user", "（交接简报 " + briefing.length + " 字 —— 展开看全文）\n\n" +
     briefing.slice(0, 200) + "…");
+  const userBubble = document.querySelector("#chat .msg.user .bubble");
   const bubble = appendLiveMsg("assistant", "目标会话创建中，请稍候…", "");
   let created = null, failed = "";
   try {
@@ -388,7 +389,10 @@ async function hoResumeInPage() {
         created = c;
         const badge = document.getElementById("livebadge");
         if (badge && c.id) badge.textContent = "● 已落盘 " + String(c.id).slice(-8);
-      });
+        // 早期 created（后端轮询到会话文件落盘即发）→ 自动切进新会话继续看正文，
+        // 不用等整轮跑完才离开「移交中」（与 createInPage 一致）。
+        adoptCreated(c, "已移交");
+      }, { owner: "", bubbles: [userBubble, bubble] });
     created = r.created || created;
     if (r.errs && r.errs.length && !failed) failed = r.errs[0];
   } catch (e) {
@@ -398,6 +402,7 @@ async function hoResumeInPage() {
     state.creating = false;
     ho.busy = false;
   }
+  if (created && await settleCreated(created)) return;
   if (created) return afterCreate(created);
   const badge = document.getElementById("livebadge");
   if (badge) { badge.textContent = "● 未移交"; badge.style.background = "#5c1d1d"; badge.style.color = "#fca5a5"; }
