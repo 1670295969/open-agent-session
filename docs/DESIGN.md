@@ -75,6 +75,12 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **方案**：`state.liveCards`（Map）登记 {st, 节点 wraps, owner}；开流登记、回合终态销账；`renderChat` 尾部按当前会话 file 反查 `reattachLiveCards` 把节点原样放回并整体 repaint（st 里是累计全文，重刷即可，无需 diff）、恢复 curRunId 与 busy 态。owner 语义：恢复回合=会话 file、新建草稿=""（created 带回 file 后改挂真会话）。五个入口（send / create / fork / hoResume / restoreRun 续播）全接。
 - **取舍**：DOM 节点托管（挂回的是原节点而非重画）→ 换来零信息丢失与滚动位置自然；代价是 `runEmbedStream` finally 必须统一 `setEmbedBusy(false)` 兜底，否则 reattach 置的排队态在流结束后永久残留（实测踩到）。
 
+### 3.2.3 drafts：输入草稿与排队消息的跨切换/跨刷新保留
+
+- **背景**（2026-12-08）：liveCards 只救「已发出的回合」；用户打在输入框里**还没发送**的半截话同样会被 renderChat 重建 #main 扔掉（切走再回来白打），整页刷新/手机杀后台更是全丢。队列（`state.queue`）虽在内存里不丢，但重绘后的 `#embed-queue` 是新节点没人画它，且刷新即清零。
+- **方案**：`state.drafts`（Map，key=归属会话 file / 草稿视图=""）+ localStorage 持久化（drafts 与 queue 各一键，boot 时读回）。三处配合：① `bindEmbedInput` 时把归属键**写死在节点上**（`ta._draftKey`）——openSession 有「loading 骨架帧时 active 仍是旧会话」的两帧时序，按当下 active 现猜会把草稿串进别的会话（实测踩到）；② 重建入口显式 `stashDraft()`，不能只靠 blur（切会话时旧节点被直接替换、不派发 blur）；③ renderChat 尾部 `renderQueue()` 重绘队列条 + 空闲时补 `drainQueue()`（切走期间回合跑完，排着的消息回来即发）。
+- **取舍**：草稿按会话各存一份（切走再回来仍在各输入框，宁多勿漏）；**不删只沉**语义同停用模型——localStorage 是缓冲不是档案，会话被删时 pruneDrafts 连带清其草稿/排队，不留孤儿键。发送路径按 `fromBox` 分叉：队列自动出队带 presetText，**不碰输入框、不动草稿**（旧实现出队写 ta.value 再走发送清理，顺手抹了用户正在写的草稿——实测复现后重构）。
+
 ### 3.3 群聊：串行泵 + resume 成员
 
 - **成员 = 真实 agent 会话**：首次发言 create，`created` 回带 `{id,file}` 绑定进房间文件；之后全部 resume，房间只补投 `seq > lastSeq` 的 gap + 黑板增量。**不重发全量历史**——省 token，且各家 CLI 自己的历史压缩机制继续生效。

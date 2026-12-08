@@ -105,6 +105,8 @@ async function confirmDelete(btn) {
     }
     // 本地先摘掉，避免等扫描
     state.sessions = state.sessions.filter((s) => !files.includes(s.file));
+    // 被删会话的草稿/排队消息一并清掉（不然 localStorage 里留孤儿键）
+    if (typeof pruneDrafts === "function") { pruneDrafts(); persistDrafts(); }
     exitSelectMode();
     renderList();
     updateStats();

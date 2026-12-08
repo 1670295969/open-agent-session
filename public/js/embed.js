@@ -229,12 +229,79 @@ function syncInputBarClass() {
 function bindEmbedInput() {
   const ta = document.getElementById("embed-input");
   if (!ta) return;
+  // 半截话抢救（2026-12-08）：#main 每次重建，textarea 连草稿一起扔掉。
+  // 重建后按 _draftKey 恢复。**key 必须在绑定时记死**——openSession 是先
+  // renderChat(loading 骨架，此时 active 还是旧会话) 再换 active 重绘，
+  // 若 stash 时按「当前 active」猜归属，会把这些中间帧错记到旧会话头上，
+  // 下一份草稿就会被串进别的输入框（实测复现）。
+  const owner = draftOwner();
+  ta._draftKey = owner;
+  const old = state.drafts.get(owner) || "";
+  if (old && !ta.value) ta.value = old;
+  const save = () => {
+    const k = ta._draftKey;
+    if (ta.value.trim()) state.drafts.set(k, ta.value);
+    else state.drafts.delete(k);
+  };
+  ta.oninput = save;
+  ta.onblur = save;
   ta.onkeydown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendEmbed(); // busy 时自动转为入队（见 sendEmbed）
     }
   };
+}
+
+// 草稿归属键：打开的会话用 file，未打开会话（新建草稿/移交等过渡视图）用 ""。
+function draftOwner() {
+  return (state.active && state.active.file) || "";
+}
+
+// 在旧输入栏被 innerHTML 冲掉之前把它存进 drafts —— renderChat 各重建点调用。
+// （onblur 在切会话点列表时未必触发——点击直接换 DOM，节点消失前不派发 blur，
+// 所以必须显式保存，不能只靠事件。）
+function stashDraft() {
+  const ta = document.getElementById("embed-input");
+  if (!ta) return;
+  // 注意：此刻 state.active 可能已经在换会话途中（loading 骨架帧），
+  // 归属必须用节点上绑定时记死的 _draftKey，不能用 draftOwner() 现猜。
+  const k = ta._draftKey !== undefined ? ta._draftKey : draftOwner();
+  if (ta.value.trim()) state.drafts.set(k, ta.value);
+  else state.drafts.delete(k);
+  persistDrafts();
+}
+
+/* 草稿 + 排队消息跨刷新保留：都是用户已经打出来、但还没变成会话内容的字，
+   整页刷新（手机浏览器切后台被回收尤其频繁）不该把它们抹掉。
+   存 localStorage；会话被删后其草稿键成孤儿，由 loadDrafts 按现有列表清掉。 */
+const DRAFTS_KEY = "opensession.drafts";
+const QUEUE_KEY = "opensession.queue";
+function persistDrafts() {
+  try {
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify([...state.drafts.entries()]));
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(state.queue || []));
+  } catch {}
+}
+function loadDrafts() {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFTS_KEY) || "null");
+    if (Array.isArray(d)) state.drafts = new Map(d);
+    const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "null");
+    if (Array.isArray(q)) state.queue = q;
+  } catch {}
+  pruneDrafts();
+}
+// 孤儿清理：引用的会话已经不存在（被删/被回收）就丢它的草稿与排队消息
+function pruneDrafts() {
+  if (!state.sessions || !state.sessions.length) return;
+  const alive = new Set(state.sessions.map((s) => s.file));
+  for (const k of [...state.drafts.keys()]) {
+    if (k !== "" && !alive.has(k)) state.drafts.delete(k);
+  }
+  if (state.queue && state.queue.length) {
+    state.queue = state.queue.filter((m) => !m.owner || m.owner === "" || alive.has(m.owner));
+  }
 }
 
 // ---- 流式消息 ----
@@ -615,6 +682,7 @@ async function restoreRun() {
           '<span id="livebadge" style="display:inline-flex">重连接续中</span></div>' +
         '<div class="cmd">' + esc("页面内继续 · " + m.tool) +
         " · 已接回后台运行中的回合</div></div></div>";
+    stashDraft();
     $("#main").innerHTML = bar + '<div id="chat"></div>';
     if (m.message) appendLiveMsg("user", m.message);
   }
@@ -693,6 +761,7 @@ function enqueueMsg(text) {
   if (!state.queue) state.queue = [];
   state.queue.push({ owner: state.active && state.active.file, text });
   renderQueue();
+  persistDrafts();
 }
 
 function renderQueue() {
@@ -708,8 +777,8 @@ function renderQueue() {
     '<button class="qclear" onclick="clearQueue()">清空队列</button>';
 }
 
-function dequeueMsg(i) { (state.queue || []).splice(i, 1); renderQueue(); }
-function clearQueue() { state.queue = []; renderQueue(); }
+function dequeueMsg(i) { (state.queue || []).splice(i, 1); renderQueue(); persistDrafts(); }
+function clearQueue() { state.queue = []; renderQueue(); persistDrafts(); }
 
 function drainQueue() {
   const q = state.queue || [];
@@ -718,14 +787,25 @@ function drainQueue() {
   if (hit < 0 || state.embedBusy || state.creating) return;
   const [m] = q.splice(hit, 1);
   renderQueue();
-  const ta = document.getElementById("embed-input");
-  if (ta) ta.value = m.text;
-  sendEmbed();
+  persistDrafts();
+  // 直接带文本发送，**不要**写进 #embed-input：输入框里此刻可能是用户
+  // 还没发的草稿，塞排队消息会覆盖它，发送路径又会按归属键把草稿删掉
+  // ——等于自动出队顺手抹了半截话（实测复现）。
+  sendEmbed(m.text);
 }
 
-async function sendEmbed() {
+// 当前输入栏节点对应的草稿归属键（绑定时记死，见 bindEmbedInput）。
+function draftKeyOf(ta) {
+  return ta && ta._draftKey !== undefined ? ta._draftKey : draftOwner();
+}
+
+/* sendEmbed(presetText)：不传 = 用户手点发送，文本取自输入框，发送后清空
+   输入框并删该归属的草稿；传 presetText = 队列自动出队，不碰输入框、
+   不动草稿——两件事各归各的，互不牵连。 */
+async function sendEmbed(presetText) {
   const ta = document.getElementById("embed-input");
-  const text = (ta && ta.value || "").trim();
+  const fromBox = presetText == null;
+  const text = String(presetText != null ? presetText : (ta && ta.value) || "").trim();
   if (!text) return;
   // 没有 active 说明当前是「新建草稿」这类过渡视图，没有可恢复的目标。
   // 以前这里静默 return —— 用户按了回车、什么都没发生、也没提示，
@@ -736,7 +816,8 @@ async function sendEmbed() {
   }
   // 运行中 → 入队而不是丢弃（队列在当前轮结束后自动发送）
   if (state.embedBusy) {
-    if (ta) ta.value = "";
+    if (fromBox && ta) ta.value = "";
+    if (fromBox) { state.drafts.delete(draftKeyOf(ta)); persistDrafts(); }
     enqueueMsg(text);
     toast("已排队，本轮结束后自动发送");
     return;
@@ -747,7 +828,8 @@ async function sendEmbed() {
   const owner = state.active;
   setEmbedBusy(true);
   closeDD();
-  if (ta) ta.value = "";
+  if (fromBox && ta) ta.value = "";
+  if (fromBox) { state.drafts.delete(draftKeyOf(ta)); persistDrafts(); }
 
   const userBubble = appendLiveMsg("user", text);
   const bubble = appendLiveMsg("assistant", "思考中…", "");
@@ -885,6 +967,7 @@ async function forkInPage() {
         '<span id="livebadge" style="display:inline-flex">分身中</span></div>' +
       '<div class="cmd">' + esc("🍴 分身自「" + (s.title || s.id || "") + "」 · " + s.tool) +
       " · 首条消息跑完后自动切换</div></div></div>";
+  stashDraft();
   $("#main").innerHTML = bar + '<div id="chat"></div>';
   appendLiveMsg("user", message);
   const userBubble = document.querySelector("#chat .msg.user .bubble");
@@ -948,6 +1031,7 @@ async function forkInPage() {
 
 /* ---- 页面内新建会话：不弹终端，直接在本页跑第一条消息 ---- */
 function appendNewChat(draft) {
+  stashDraft();
   state.active = null;
   state.msgs = [];
   state.embedOpen = false;

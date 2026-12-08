@@ -67,6 +67,11 @@ state.pendingRuns = [];
 // （引用还在，流继续往里写）；回到该会话时原样挂回 —— 修复「切走再回来
 // 思考中没了，以为回合停了」。见 embed.js reattachLiveCard。
 state.liveCards = new Map();
+// drafts: 输入栏里还没发出的半截话，按会话 file 记（2026-12-08）。
+// renderChat 整体重建 #main 会把 textarea 连字一起扔掉——切走再回来
+// 用户发现写的东西没了，和「思考中消失」一样是状态丢失。见 embed.js。
+state.drafts = new Map();
+state.queue = state.queue || [];
 
 const $ = (s) => document.querySelector(s);
 

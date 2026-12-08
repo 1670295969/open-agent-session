@@ -262,6 +262,9 @@ function boot() {
   bindTypeChips();
   bindNewModal();
   loadSessions().then(() => {
+    // 先恢复草稿/排队（loadDrafts 内部按会话列表清掉已删会话的孤儿键），
+    // 再 restoreRun —— 续播重建视图时 bindEmbedInput 要能把草稿填回去。
+    try { loadDrafts(); } catch {}
     // 列表就位后再尝试接回后台运行中的回合（刷新/手机恢复场景）：
     // restoreRun 结束后可能要 openSession 新会话，列表必须先有它。
     restoreRun().catch(() => {});

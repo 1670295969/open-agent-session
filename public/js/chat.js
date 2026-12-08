@@ -357,6 +357,9 @@ function buildChatBody(msgs) {
 
 function renderChat() {
   const s = state.active;
+  // 重建前先把输入栏里的半截话存进 drafts（#main 马上要 innerHTML 重建，
+  // textarea 连字一起扔；见 embed.js stashDraft）
+  if (typeof stashDraft === "function") stashDraft();
 
   if (!s) {
     $("#main").innerHTML = '<div id="empty"><div class="empty-emoji">🗂️</div>' +
@@ -482,6 +485,10 @@ function renderChat() {
   // 「思考中」气泡连同累计状态被存进 state.liveCards；切回来必须原样放回，
   // 否则页面看起来像"思考停了"，用户会误判回合已结束。见 embed.js。
   if (typeof reattachLiveCards === "function") reattachLiveCards(s.file);
+  // 重建后重绘排队条（#embed-queue 是新节点，state.queue 里的存量必须重画），
+  // 并尝试出队：切走期间回合跑完的话，排着的消息在这里补发。
+  if (typeof renderQueue === "function") renderQueue();
+  if (typeof drainQueue === "function" && !state.embedBusy) drainQueue();
 }
 
 /* ---------- 分屏对照（借鉴 Orca Split Anything） ----------

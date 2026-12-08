@@ -377,6 +377,7 @@ async function hoResumeInPage() {
         '<span id="livebadge" style="display:inline-flex">移交中</span></div>' +
       '<div class="cmd">' + esc("🤝 从「" + ((s && s.title) || (s && s.tool) || "") + "」移交给 " + target) +
       " · 首条消息跑完后自动切换</div></div></div>";
+  stashDraft();
   $("#main").innerHTML = bar + '<div id="chat"></div>';
   appendLiveMsg("user", "（交接简报 " + briefing.length + " 字 —— 展开看全文）\n\n" +
     briefing.slice(0, 200) + "…");

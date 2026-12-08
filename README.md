@@ -20,7 +20,7 @@
 |---|---|---|
 | 会话聚合查看 | 扫描五家 CLI（codex / claude / pi / dsh / hermes）的会话文件，统一列表 / 正文 / 思考 / 工具调用渲染 | `lib/scanners/`、`lib/parsers/` |
 | 全文搜索 / 提问导航 | 跨会话搜正文+思考+命令；长会话按提问跳转 | `lib/search.js`、`public/js/outline.js` |
-| 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播；早期 created 秒级切页 + 切走现场挂回 | `lib/embed/`（含 `runs.js`） |
+| 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播；早期 created 秒级切页 + 切走现场挂回 + 输入草稿/排队跨切换与刷新保留 | `lib/embed/`（含 `runs.js`） |
 | 终端恢复 / 新建 | 拉起系统终端执行各家 resume / new 命令 | `lib/terminal*.js` |
 | 会话移交 | 把任意会话压缩成自包含交接简报，跨工具续接 | `lib/handoff.js` |
 | 占用检测 + 分身 | resume 前查同类进程是否持有会话文件；被占时引导 fork 分身继续 | `lib/occupancy.js` |
@@ -434,7 +434,7 @@ opensession/
         ├── del.js               删除：确认弹窗、多选批量、回收站交互
         ├── chat.js              右侧正文：Markdown 消息渲染（全文不分页）、顶部操作
         ├── peek.js              文件预览弹窗：文本 / 图片 / 目录、行号定位、编辑器打开
-        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、早期 created 自动切页、liveCards 切走现场挂回、关闭接管弹窗
+        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、早期 created 自动切页、liveCards 切走现场挂回、drafts 草稿保留、关闭接管弹窗
         ├── outline.js           提问导航（大纲）：只列用户提问，点击/Alt+↑↓ 跳转
         ├── newmodal.js          新建会话弹窗（终端 / 页面内两条路径）
         ├── dirpicker.js         工作目录选择器（/api/browse 列子目录）
@@ -1418,6 +1418,17 @@ magpie 的做法是 `model.provider` 换名字、`model.default` 换模型名，
 - 🔴 早期 created 用「文件真实存在」而非「id 一确定就发」：创建最终失败时不能把不存在的会话 adopt 成带输入栏的死页面，草稿视图的「未创建」收尾更诚实。
 - 🔴 adoptCreated 不能走 openSession：它置 `state.msgs=null` → renderChat 的 `!state.msgs` 分支早返回，输入栏和挂接钩子都不执行，气泡也没处挂。
 - 🔴 runEmbedStream 收尾必须清 embedBusy：createInPage/forkInPage/hoResume 自己不管 busy 标志，回合跑完输入栏还停在「排队」就是 bug。
+
+## 输入草稿与排队消息的现场保留（2026-12-08）
+
+liveCards 保住了「已发出去、正在生成」的回合，但**还没发出去的字**同样会因 renderChat 重建 #main 而丢失——切会话时 textarea 连同用户打了一半的草稿一起被 innerHTML 扔掉，回来发现白打了；整页刷新（手机切后台被系统回收高频）更是全丢。补 `state.drafts`（Map，key=归属会话 file，草稿视图="")：
+
+- **绑定时记死归属**（`ta._draftKey`）：openSession 是「先 renderChat(loading 骨架，此时 active 仍是旧会话) → 拉数据 → 换 active 再 renderChat」两帧，若 stash 时按「当前 state.active」现猜 owner，中间骨架帧会把新会话的草稿错记到旧会话头上，导致草稿串进别的输入框（实测复现）。归属必须在 bindEmbedInput 时按当时 active 写死到节点，stash/删除都读 `_draftKey`。
+- **显式 stash 而非只靠 blur**：renderChat 各重建入口统一 `stashDraft()`。切会话是点击列表直接换 DOM，旧 textarea 消失前不派发 blur 事件，光靠 onblur 会漏存。
+- **跨刷新持久化**：`persistDrafts()` 把 drafts + queue 写 localStorage（`opensession.drafts` / `opensession.queue`），boot 在 loadSessions 之后、restoreRun 之前 `loadDrafts()` 读回（顺序关键：pruneDrafts 要按现有会话列表清掉已删会话的孤儿键）。删除会话时 del.js 调 pruneDrafts 同步清其草稿与排队项。
+- **renderChat 尾部重绘队列条**：`#embed-queue` 是新节点，`state.queue` 存量必须 `renderQueue()` 重画，否则切回来看不到排队条（数据在但界面空）。
+
+**关键 bug 修复（drainQueue 抹草稿）**：旧 `drainQueue` 把排队消息塞进 `ta.value` 再调 `sendEmbed()` 走发送路径——发送路径会 `ta.value=""` + `drafts.delete(owner)`，等于「自动发一条排队消息」顺手删掉了用户此刻正在输入框里写的另一份草稿（实测：B 会话草稿因此整段消失）。重构为 `sendEmbed(presetText?)`：队列出队传 `m.text` 作 presetText（`fromBox=false`），既不覆盖输入框也不动草稿；只有用户手点发送（不传参）才清框删草稿。发送与草稿两件事解耦。
 
 ## 占用检测 + 对话分身（2026-12-07）
 
