@@ -60,7 +60,8 @@ function rmRender() {
   if (!bar) return;
   if (RM.tab === "rooms") {
     bar.innerHTML = '<h2>👥 群聊 · 多 Agent 会话室</h2><span class="grow"></span>' +
-      '<button onclick="rmBoardTab()" title="跨房间共享的长期记忆库">🧠 记忆库</button>' +
+        '<button onclick="rmBoardTab()" title="跨房间共享的长期记忆库">🧠 记忆库</button>' +
+      '<button onclick="rmPeerTab()" title="跨设备对等协作：加/管别人电脑上的 agent">🌐 协作</button>' +
       '<button onclick="rmFeishuTab()">📱 群聊桥</button>' +
       '<button onclick="openRoomModal()">＋ 新建群聊</button>' +
       '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
@@ -71,6 +72,7 @@ function rmRender() {
   }
   if (RM.tab === "feishu") { rmRenderFeishu(); return; }
   if (RM.tab === "board") { rmRenderBoard(); return; }
+  if (RM.tab === "peer") { rmRenderPeer(); return; }
   // 房间视图
   const room = RM.cur && RM.cur.room;
   if (!room) return rmLoadList();
@@ -110,7 +112,7 @@ function rmHallHtml() {
       '<div class="rmctop"><b>' + esc(r.title) + '</b>' +
       '<span class="rmode">' + (r.kind === "takeover" ? "🎛 接管" : (r.mode === "mention" ? "点名" : "广播")) + '</span></div>' +
       '<div class="rmmetas">' + r.members.map((m) =>
-        '<span class="badge b-' + esc(m.tool) + '">' + esc(m.name) + '</span>').join(" ") + '</div>' +
+        '<span class="badge b-' + esc(m.tool) + '">' + esc(m.name) + (m.remote ? ' 🌐' : '') + '</span>').join(" ") + '</div>' +
       '<div class="rmlast">' + last + '</div>' +
       '</div>';
   }).join("") + '</div>';
@@ -131,10 +133,14 @@ function rmRenderMembers() {
   side.innerHTML = '<div class="rmmem-h">成员 <button onclick="rmAddMemberPrompt()" title="加成员">＋</button></div>' +
     room.members.map((m) => {
       const bound = m.session && (m.session.id || m.session.file);
+      // 远程成员：📄 查看无效（会话文件在对端磁盘），隐藏入口；加 🌐 徽标。
+      // remote 形状两处不同：/api/room 全量是 {url}，/api/rooms 摘要是字符串 —— 都兼容
+      const rurl = m.remote ? (m.remote.url || m.remote) : "";
       return '<div class="rmmem-r" style="--mh:' + rmHue(m.mid) + '">' +
         '<span class="rmdot"></span><span class="rmname">' + esc(m.name) + '</span>' +
         '<span class="badge b-' + esc(m.tool) + '">' + esc(m.tool) + '</span>' +
-        (bound ? '<a class="rmlink" onclick="rmOpenMemberSession(\'' + m.mid + '\')" title="查看它的完整会话记录">📄</a>' : '') +
+        (rurl ? '<span class="rmremote" title="对端机器上的 agent：' + escAttr(rurl) + '">🌐</span>' : '') +
+        (bound && !m.remote ? '<a class="rmlink" onclick="rmOpenMemberSession(\'' + m.mid + '\')" title="查看它的完整会话记录">📄</a>' : '') +
         '<button class="rmdel" onclick="rmDelMember(\'' + m.mid + '\')" title="移出成员">✕</button>' +
         '</div>';
     }).join("") +
@@ -153,12 +159,15 @@ function rmMsgHtml(m) {
       '<div class="rmtext">' + mdToHtml(m.text) + '</div></div></div>';
   }
   const hue = rmHue(m.mid);
+  // 定稿消息不带 remote 字段，从成员表反查（历史消息重进房同样能出徽标）
+  const mem = RM.cur && RM.cur.room.members.find((x) => x.mid === m.mid);
+  const rtag = mem && mem.remote ? '<span class="rmremote" title="对端机器上的 agent">🌐</span>' : '';
   const think = m.think ? '<details class="rmthink"><summary>思考 ' + m.think + ' 字</summary></details>' : '';
   return '<div class="rmrow" data-mid="' + escAttr(m.mid) + '">' +
     '<div class="rmav" style="background:hsl(' + hue + ',45%,32%)">' + esc(m.name) + '</div>' +
     '<div class="rmbody"><div class="rmhead">' +
     '<span class="rmname" style="color:hsl(' + hue + ',70%,72%)">' + esc(m.name) + '</span>' +
-    '<span class="badge b-' + esc(m.tool) + '">' + esc(m.tool) + '</span>' + ts + '</div>' +
+    '<span class="badge b-' + esc(m.tool) + '">' + esc(m.tool) + '</span>' + rtag + ts + '</div>' +
     think +
     '<div class="rmtext">' + mdToHtml(m.text) + '</div></div></div>';
 }
@@ -249,6 +258,7 @@ function rmEvent(o) {
       esc(o.name) + '</div><div class="rmbody"><div class="rmhead">' +
       '<span class="rmname" style="color:hsl(' + hue + ',70%,72%)">' + esc(o.name) + '</span>' +
       '<span class="badge b-' + esc(o.tool) + '">' + esc(o.tool) + '</span>' +
+      (o.remote ? '<span class="rmremote" title="对端机器上的 agent：' + escAttr(o.remote) + '">🌐</span>' : '') +
       '<span class="rmtyping">思考中<i></i><i></i><i></i></span></div>' +
       '<details class="rmthink" style="display:none"><summary>思考中…</summary><pre class="rmth-pre"></pre></details>' +
       '<div class="rmtext rmstream"></div></div></div>');
@@ -361,17 +371,101 @@ async function rmDelMember(mid) {
   } catch (e) { toast(e.message); }
 }
 
-// 建房时允许直接加成员；已开的房间也复用同一表单弹层（act 不同）
+// 加成员弹窗：本机 / 对端远程（跨机器）。远程成员可浏览对端会话续接。
+let mmKind = "local";
+let PCFG = null;   // /api/peers/config 缓存（对等面板与加成员弹窗共用）
+
 function rmAddMemberPrompt() {
   if (!RM.cur) return;
-  const name = prompt("新成员名字：");
-  if (!name) return;
-  const tool = prompt("工具（claude / codex / pi / dsh）：", "claude");
-  if (!tool) return;
-  rmFetch("/api/room/member", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id: RM.cur.room.id, act: "add", name, tool, persona: "" }),
-  }).catch((e) => toast(e.message));
+  mmKind = "local";
+  $("#mm-name").value = "";
+  $("#mm-tool").value = "claude";
+  $("#mm-persona").value = "";
+  $("#mm-rdir").value = "";
+  $("#mm-sess").style.display = "none";
+  $("#mm-sess").innerHTML = "";
+  $("#mm-sess-note").textContent = "不选 = 在对端新建会话";
+  document.querySelectorAll("#mm-kind button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.k === "local"));
+  $("#mm-remote-rows").style.display = "none";
+  $("#memmodal").classList.add("show");
+  setTimeout(() => $("#mm-name").focus(), 30);
+  // 远程下拉惰性填充：已配对且校验通过的对端才列出
+  rmFetch("/api/peers/config").then((c) => {
+    PCFG = c;
+    mmFillPeers();
+  }).catch(() => { PCFG = null; mmFillPeers(); });
+}
+
+function mmFillPeers() {
+  const sel = $("#mm-peer");
+  const ok = ((PCFG && PCFG.peers) || []).filter((p) => p.ok);
+  sel.innerHTML = ok.length
+    ? ok.map((p) => '<option value="' + escAttr(p.url) + '">' +
+        esc(p.name || p.url.replace(/^https?:\/\//, "")) + "　" + esc(p.url) + '</option>').join("")
+    : '<option value="">（还没有可用对端——先去「🌐 协作」面板配对）</option>';
+  sel.disabled = !ok.length;
+}
+
+function closeMemModal() { $("#memmodal").classList.remove("show"); }
+
+function mmLoadSessions() {
+  const url = $("#mm-peer").value;
+  if (!url) return toast("请先在协作面板配对对端机器");
+  const note = $("#mm-sess-note");
+  note.textContent = "正在读取对端会话…";
+  rmFetch("/api/peers/sessions?url=" + encodeURIComponent(url)).then((d) => {
+    const ss = d.sessions || [];
+    const sel = $("#mm-sess");
+    if (!ss.length) { note.textContent = "对端暂无可绑定的会话（新建即可）"; sel.style.display = "none"; return; }
+    sel.innerHTML = '<option value="">— 不续接，新建会话 —</option>' +
+      ss.map((s, i) => '<option data-i="' + i + '">' +
+        esc(s.tool) + " · " + esc((s.title || s.id || s.file || "").slice(0, 50)) +
+        " · " + (s.mtime ? fmtTime(s.mtime) : "") + '</option>').join("");
+    sel.style.display = "";
+    note.textContent = "共 " + ss.length + " 条对端会话；选中后自动带出对端目录";
+    MM_SESS = ss;
+    sel.onchange = () => {
+      const o = sel.selectedOptions[0];
+      const s = o && o.dataset.i !== undefined ? MM_SESS[+o.dataset.i] : null;
+      if (s) {
+        if (s.tool) $("#mm-tool").value = s.tool;
+        if (s.cwd && !$("#mm-rdir").value.trim()) $("#mm-rdir").value = s.cwd;
+      }
+    };
+  }).catch((e) => { note.textContent = "读取失败：" + e.message; });
+}
+let MM_SESS = [];
+
+async function submitMember() {
+  if (!RM.cur) return;
+  const name = $("#mm-name").value.trim();
+  if (!name) return toast("成员名字不能为空");
+  const body = {
+    id: RM.cur.room.id, act: "add", name,
+    tool: $("#mm-tool").value,
+    persona: $("#mm-persona").value.trim(),
+  };
+  if (mmKind === "remote") {
+    const url = $("#mm-peer").value;
+    if (!url) return toast("没有可用对端，请先到「🌐 协作」面板配对");
+    body.remote = { url };
+    body.remoteDir = $("#mm-rdir").value.trim();
+    const sel = $("#mm-sess");
+    const o = sel.style.display !== "none" && sel.selectedOptions[0];
+    const s = o && o.dataset.i !== undefined ? MM_SESS[+o.dataset.i] : null;
+    if (s) {
+      // 续接对端已存在的会话：file/id/cwd 全是对端磁盘上的路径
+      body.session = { tool: s.tool || body.tool, id: s.id || "", file: s.file || "", cwd: s.cwd || "" };
+    }
+  }
+  try {
+    await rmFetch("/api/room/member", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    closeMemModal();
+  } catch (e) { toast(e.message); }
 }
 
 // 成员的 agent 会话已绑定真实会话文件 → 直接在主界面打开完整记录
@@ -432,10 +526,18 @@ function addMemberRow(name, tool, persona) {
 }
 
 document.addEventListener("click", (e) => {
-  const seg = e.target.closest(".rsegs button");
+  const seg = e.target.closest("#mm-kind button");
   if (seg) {
-    rmMode = seg.dataset.m;
-    document.querySelectorAll(".rsegs button").forEach((b) => b.classList.toggle("on", b === seg));
+    mmKind = seg.dataset.k;
+    document.querySelectorAll("#mm-kind button").forEach((b) => b.classList.toggle("on", b === seg));
+    $("#mm-remote-rows").style.display = mmKind === "remote" ? "" : "none";
+    if (mmKind === "remote" && !PCFG) rmFetch("/api/peers/config").then((c) => { PCFG = c; mmFillPeers(); }).catch(() => {});
+    return;
+  }
+  const seg2 = e.target.closest(".rsegs button");
+  if (seg2 && !seg2.closest("#mm-kind")) {
+    rmMode = seg2.dataset.m;
+    document.querySelectorAll("#roommodal .rsegs button").forEach((b) => b.classList.toggle("on", b === seg2));
   }
 });
 
@@ -554,6 +656,7 @@ async function rmLoadList2(enterId) {
 // ---- Esc 关闭（capture 层，链：弹窗 → 房间视图 → 不拦截交给下层） ----
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if ($("#memmodal").classList.contains("show")) { closeMemModal(); e.stopPropagation(); return; }
   if ($("#roommodal").classList.contains("show")) { closeRoomModal(); e.stopPropagation(); return; }
   if (document.documentElement.classList.contains("room-open")) { rmClose(); e.stopPropagation(); }
 }, true);
@@ -762,4 +865,139 @@ function fsPoll() {
       if (changed) $("#roombody").innerHTML = fsPanelHtml();
     } catch {}
   }, 4000);
+}
+
+// ================= 对等协作（跨设备 agent）面板 =================
+// 模型：每台 opensession 都是对等节点。别人拿「本机配对码」把我加成员（入站），
+// 或我拿对方的配对码加对方（出站）。高危开关 allowLocalTurn 控制是否允许
+// 对端驱动本机 agent 跑回合；换令牌 = 踢掉所有旧配对。
+
+function rmPeerTab() {
+  RM.tab = "peer";
+  rmLeave();
+  rmRenderPeer();
+}
+
+async function rmRenderPeer() {
+  const bar = $("#roombar"), body = $("#roombody"), inp = $("#roominput");
+  bar.innerHTML = '<button onclick="rmBackHall()" title="返回房间列表">←</button>' +
+    '<h2>🌐 对等协作 · 跨设备 Agent</h2><span class="grow"></span>' +
+    '<button onclick="rmRenderPeer()" title="刷新">↻</button>' +
+    '<button onclick="rmClose()" title="关闭（Esc）">✕ 关闭</button>';
+  inp.innerHTML = ""; inp.className = "";
+  body.innerHTML = '<div class="rmempty">加载中…</div>';
+  try { PCFG = await rmFetch("/api/peers/config"); }
+  catch (e) { body.innerHTML = '<div class="rmempty">加载失败：' + esc(e.message) + '</div>'; return; }
+  body.innerHTML = pcPanelHtml();
+}
+
+function pcPanelHtml() {
+  const c = PCFG || {};
+  const invite = location.origin + "\n" + (c.inboundToken || "");
+  const peers = c.peers || [];
+  return '<div class="fsp">' +
+    // —— 本机对外 ——
+    '<div class="fscard"><h4>🖥 本机 · 被别人加为成员</h4>' +
+    '<div class="fsstatus">' + (c.enabled ? '<span style="color:#4caf7d">● 对等协作已开启</span>' : '<span style="color:#777">— 已停用（不接任何对等请求）</span>') + '</div>' +
+    '<div class="fshrow">' +
+    '<button onclick="pcToggle(\'enabled\',' + (c.enabled ? "false" : "true") + ')">' + (c.enabled ? "停用入站" : "开启入站") + '</button>' +
+    '<button onclick="pcToggle(\'allowLocalTurn\',' + (c.allowLocalTurn ? "false" : "true") + ')" title="关掉后对端只能浏览本机会话列表，不能驱动 agent 跑回合">' +
+    (c.allowLocalTurn ? "⛔ 禁止对端驱动本机 agent" : "✅ 允许对端驱动本机 agent") + '</button>' +
+    '<button onclick="pcRotToken()">🔄 更换配对令牌</button></div>' +
+    '<div class="rrow" style="margin-top:10px"><label>配对码</label><textarea id="pc-invite" readonly rows="2" style="flex:1;font-family:var(--mono);font-size:12px">' + escAttr(invite) + '</textarea>' +
+    '<button onclick="copyText(document.getElementById(\'pc-invite\').value,\'配对码已复制，发给你信任的人\')">复制</button></div>' +
+    '<div class="fsnote">第一行是本机地址、第二行是配对令牌。对方在它的「🌐 协作」面板粘贴配对码即可把我加为远程成员。<br>' +
+    '⚠️ 显示的是当前浏览器访问用的地址；若对端走局域网/内网穿透连你，请先把它改成对端可达的地址再复制。' +
+    '令牌请只经可信渠道分发；更换令牌会踢掉所有已配对的对端。</div></div>' +
+    // —— 已配对的对端 ——
+    '<div class="fscard"><h4>🔗 已配对的机器（加成员时可选）</h4>' +
+    (peers.length ? peers.map((p, i) =>
+      '<div class="fsbind"><span>' + esc(p.name || "（未命名）") + '</span>' +
+      '<code title="' + escAttr(p.url) + '">' + esc(p.url) + '</code>' +
+      '<span style="color:' + (p.ok ? "#4caf7d" : "#e05b5b") + '">' + (p.ok ? "● 可用" : "✕ 上次校验失败") + '</span>' +
+      (p.lastSeen ? '<span class="fsseen">见过 ' + fmtTime(p.lastSeen) + '</span>' : '') +
+      '<button onclick="pcPing(\'' + escAttr(p.url) + '\')">重测</button>' +
+      '<button onclick="pcDel(\'' + escAttr(p.url) + '\')">删除</button></div>').join("")
+      : '<div class="fsnote">还没有配对任何机器。在下面填对方给你的配对码。</div>') +
+    '</div>' +
+    // —— 添加对端 ——
+    '<div class="fscard"><h4>➕ 配对新机器</h4>' +
+    '<div class="rrow"><label>备注名</label><input id="pc-add-name" placeholder="例如：办公室的电脑"></div>' +
+    '<div class="rrow"><label>对端地址</label><textarea id="pc-add-url" rows="2" placeholder="http://192.168.1.20:8347（或整个配对码两行一起粘）"></textarea></div>' +
+    '<div class="rrow"><label>配对令牌</label><input id="pc-add-token" placeholder="对方配对码第二行"></div>' +
+    '<div class="fshrow" style="margin-top:6px"><button class="primary" onclick="pcAdd()">验证并配对</button>' +
+    '<span class="fsnote" id="pc-add-tip">直接粘贴整个配对码（两行）到地址栏也行，会自动拆分</span></div></div>' +
+    '</div>';
+}
+
+function pcParseInvite() {
+  let url = $("#pc-add-url").value.trim();
+  let token = $("#pc-add-token").value.trim();
+  // 整个配对码粘进地址栏的容错：两行 → 拆
+  if (url && !token && url.includes("\n")) {
+    const [a, b] = url.split(/\n+/); url = a.trim(); token = b.trim();
+  }
+  if (!token && url && url.split(/\s+/).length === 2) {
+    const [a, b] = url.split(/\s+/); url = a; token = b;
+  }
+  return { url, token };
+}
+
+async function pcAdd() {
+  const { url, token } = pcParseInvite();
+  if (!url || !token) return toast("需要对端地址和配对令牌");
+  const tip = $("#pc-add-tip");
+  tip.textContent = "正在握手验证…";
+  try {
+    const r = await rmFetch("/api/peers/add", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, token, name: $("#pc-add-name").value.trim() }),
+    });
+    toast("配对成功，对端支持 " + ((r.tools || []).join("/") || "?"));
+    rmRenderPeer();
+  } catch (e) { tip.textContent = "失败：" + e.message; }
+}
+
+async function pcToggle(key, val) {
+  try {
+    await rmFetch("/api/peers/config", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ [key]: val }),
+    });
+    rmRenderPeer();
+  } catch (e) { toast(e.message); }
+}
+
+async function pcRotToken() {
+  if (!confirm("更换配对令牌？\n所有已配对的对端会立刻失效，需要把新配对码重新发给对方。")) return;
+  try {
+    await rmFetch("/api/peers/config", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rotToken: true }),
+    });
+    toast("令牌已更换");
+    rmRenderPeer();
+  } catch (e) { toast(e.message); }
+}
+
+async function pcPing(url) {
+  try {
+    const r = await rmFetch("/api/peers/ping", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    toast(r.ok ? "对端在线" : "对端不可达：" + (r.error || ""));
+    rmRenderPeer();
+  } catch (e) { toast(e.message); }
+}
+
+async function pcDel(url) {
+  if (!confirm("解除与 " + url + " 的配对？")) return;
+  try {
+    await rmFetch("/api/peers/del", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    rmRenderPeer();
+  } catch (e) { toast(e.message); }
 }

@@ -150,6 +150,37 @@ if ("serviceWorker" in navigator) {
   </div>
 </div>
 
+<!-- 加成员弹窗：本机 / 对端远程两种；远程可浏览对端会话续接 -->
+<div id="memmodal" onclick="if(event.target===this)closeMemModal()">
+  <div class="rbox">
+    <h3>➕ 添加成员</h3>
+    <div class="rsegs" id="mm-kind">
+      <button data-k="local" class="on">本机成员</button>
+      <button data-k="remote">🌐 对端成员（跨机器）</button>
+    </div>
+    <div class="rrow"><label>名字</label><input id="mm-name" placeholder="例如：实现者"></div>
+    <div class="rrow"><label>工具</label>
+      <select id="mm-tool">
+        <option>claude</option><option>codex</option><option>pi</option><option>dsh</option>
+      </select>
+    </div>
+    <div id="mm-remote-rows" style="display:none">
+      <div class="rrow"><label>对端机器</label><select id="mm-peer"></select></div>
+      <div class="rrow"><label>对端目录</label><input id="mm-rdir" placeholder="该 agent 在对端机器的目录（空 = 对端 HOME）"></div>
+      <div class="rrow"><label>续接会话</label>
+        <button type="button" onclick="mmLoadSessions()">浏览对端会话…</button>
+        <span class="mmhint" id="mm-sess-note">不选 = 在对端新建会话</span>
+      </div>
+      <div class="rrow"><label></label><select id="mm-sess" style="display:none;width:100%"></select></div>
+    </div>
+    <div class="rrow"><label>人设</label><input id="mm-persona" placeholder="人设/分工（可选）"></div>
+    <div class="ract">
+      <button onclick="closeMemModal()">取消</button>
+      <button class="primary" onclick="submitMember()">添加</button>
+    </div>
+  </div>
+</div>
+
 <!-- 会话移交弹窗：从任意会话「⋯ → 移交给其他 Agent」打开 -->
 <div id="handoffmodal" onclick="if(event.target===this)closeHandoff()"></div>
 <div id="wtdrawer" onclick="if(event.target===this)wtCloseDiff()"></div>
