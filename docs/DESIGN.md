@@ -192,6 +192,12 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **效果**（重启实测）：VmHWM 峰值 **1.2GB→207MB**、稳态 VmRSS **175MB→142MB**；todos/usage 首开仍 0.15~0.28s，search 首扫 1.09s、二次 0.029s（命中率不变），sessions 0.018s，数据全对（usage 三 agent 总量、todos 26 条、search 8 结果），Playwright 打开大会话 0 报错。
 - **取舍**：① **不砍缓存容量**（search MAX_CACHE=400、token MAX=500）——它们存的是解析后的 msgs 对象，实测全部会话正文才 3.2M 字符、堆占用远低于行数组的瞬时峰值，是「空间换时间」的正向投资；真正失控的是**整文件行数组**这种一次性垃圾，流式化才是对症。② 堆上限设 384MB 而非更小——预热全量时仍要装得下并发 4 文件的临时对象 + 累积缓存，压太狠会触发频繁 GC 甚至 OOM。③ 流式化后 `parseSession` 不再能拿到"总行数"元数据（原 `lines.length`）——实测无消费方依赖，若将来需要可另计数。④ dsh（zstd 多帧）与 hermes（整份 JSON）仍走 `readFileSync`：前者非普通文本、后者本就整读，且 cockpit 侧 dsh 有 6MB 解压上限兜底，不改。
 
+### 3.16 回合失败横幅：终态错误登记为会话状态（`lib/embed/index.js` / `public/js/embed.js`）
+
+- **背景**：BOSS 实报「客户端有报错，但页面内恢复的对话没有任何反馈」——用户不知道这条消息到底发没发出去、agent 是死了还是还在跑。排查确认错误在两层被吞：后端 `close` 分支条件 `code!==0 && !gotAny && !errBuf` 过严，CLI 跑到一半崩（有部分输出）时一个 `err` 事件都不推；前端即时气泡虽然收到了 err，但 `sendEmbed` 收尾必调 `openSession` 重载正文，`renderChat` innerHTML 整体重建 #main，**错误气泡连节点一起被冲掉**——刷新页面后对话区干净如常，报错彻底无痕。
+- **方案**：把「回合终态失败」从一次性 DOM 提示升级为**会话级状态**。① 后端补齐兜底：非零退出码一律报（附 stderr 末 1200 字），stderr 兜底加 `!extraErrText` 守卫防重复推两条。② 前端 `state.turnErrs = Map<file, {text, at}>`，五个失败入口（sendEmbed err/请求异常、restoreRun 续播 err/attach 失败、createInPage/forkInPage created 落盘后中途失败）统一 `recordTurnErr` 登记；随 drafts/queue 一起持久化到 localStorage（`opensession.turnerrs`），复用 `pruneDrafts` 的孤儿清理（会话被删即丢记录）。③ `renderChat` 尾部 `renderTurnErrBanner()` 按当前会话 file 重画常驻红色横幅（结构对齐 msgHtml 消息卡片，带「✕ 知道了」）。④ 生命周期：该会话下一次成功回复（live 或 think 非空）自动清除——错误横幅不该在对话恢复正常后继续吓人；「知道了」手动清除。
+- **取舍**：① **按会话 file 记账而非按 run id**——用户的疑问是「这个对话现在什么状态」，run id 是瞬时的、刷新后就对不上；file 是稳定标识，与草稿/排队同一套键体系。② **占用拒收不计入** turnErrs——占用有专门的横幅+放回输入框路径（§3.13 占用预检），再叠一条红横幅是重复报警；按文案 `/占用/` 在登记前排除。③ 持久化选 localStorage 而非后端落盘——这是**每个浏览器视角的提醒**（谁看到的错谁背），后端共享状态反而会让 A 设备的失败横幅骚扰 B 设备；且 create/fork 中途失败时新会话 file 可能还没进后端列表，本地登记最稳。④ 横幅只留**最后一条**错误（Map 按 file 覆盖）——历史失败已被正文里的部分输出证明，堆多条只会稀释最新状态。
+
 ## 4. 数据文件布局
 
 全部在 `~/.config/opensession/`（`OPENSESSION_HOME` 无关，跟随 `$HOME`）：

@@ -501,6 +501,10 @@ function renderChat() {
   // 并尝试出队：切走期间回合跑完的话，排着的消息在这里补发。
   if (typeof renderQueue === "function") renderQueue();
   if (typeof drainQueue === "function" && !state.embedBusy) drainQueue();
+  // 回合失败横幅重画（2026-12-09）：上面的 reattachLiveCards / openSession 重载
+  // 都可能把即时错误气泡冲掉，这里按 state.turnErrs 补一条常驻的，
+  // 保证「客户端报过错」在刷新、切走再回来之后依然看得见。见 embed.js。
+  if (typeof renderTurnErrBanner === "function") renderTurnErrBanner();
 }
 
 /* ---------- 分屏对照（借鉴 Orca Split Anything） ----------

@@ -20,7 +20,7 @@
 |---|---|---|
 | 会话聚合查看 | 扫描五家 CLI（codex / claude / pi / dsh / hermes）的会话文件，统一列表 / 正文 / 思考 / 工具调用渲染 | `lib/scanners/`、`lib/parsers/` |
 | 全文搜索 / 提问导航 | 跨会话搜正文+思考+命令；长会话按提问跳转 | `lib/search.js`、`public/js/outline.js` |
-| 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播；早期 created 秒级切页 + 切走现场挂回 + 输入草稿/排队跨切换与刷新保留 | `lib/embed/`（含 `runs.js`） |
+| 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播；早期 created 秒级切页 + 切走现场挂回 + 输入草稿/排队跨切换与刷新保留；**回合失败常驻横幅**（CLI 异常退出/超时/续播断链的报错跨重载与刷新可见） | `lib/embed/`（含 `runs.js`） |
 | 终端恢复 / 新建 | 拉起系统终端执行各家 resume / new 命令 | `lib/terminal*.js` |
 | 会话移交 | 把任意会话压缩成自包含交接简报，跨工具续接 | `lib/handoff.js` |
 | 占用检测 + 分身 | resume 前查同类进程是否持有会话文件或写锁（codex 认 thread-writer-locks）；**打开会话即预检**，被占时输入栏上锁+横幅引导接管/fork 分身（发了也看不到 → 提前告知） | `lib/occupancy.js`、`public/js/embed.js` |
@@ -448,7 +448,7 @@ opensession/
         ├── del.js               删除：确认弹窗、多选批量、回收站交互
         ├── chat.js              右侧正文：Markdown 消息渲染（全文不分页）、顶部操作
         ├── peek.js              文件预览弹窗：文本 / 图片 / 目录、行号定位、编辑器打开
-        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、早期 created 自动切页、liveCards 切走现场挂回、drafts 草稿保留、占用预检横幅+锁发送、关闭接管弹窗
+        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、早期 created 自动切页、liveCards 切走现场挂回、drafts 草稿保留、占用预检横幅+锁发送、turnErrs 回合失败常驻横幅、关闭接管弹窗
         ├── outline.js           提问导航（大纲）：只列用户提问，点击/Alt+↑↓ 跳转
         ├── newmodal.js          新建会话弹窗（终端 / 页面内两条路径）
         ├── dirpicker.js         工作目录选择器（/api/browse 列子目录；openDirPicker(inputId) 泛化，新建会话 / Fan-out / 新建群聊三处复用）
@@ -1475,6 +1475,16 @@ liveCards 保住了「已发出去、正在生成」的回合，但**还没发�
 
 **关键 bug 修复（drainQueue 抹草稿）**：旧 `drainQueue` 把排队消息塞进 `ta.value` 再调 `sendEmbed()` 走发送路径——发送路径会 `ta.value=""` + `drafts.delete(owner)`，等于「自动发一条排队消息」顺手删掉了用户此刻正在输入框里写的另一份草稿（实测：B 会话草稿因此整段消失）。重构为 `sendEmbed(presetText?)`：队列出队传 `m.text` 作 presetText（`fromBox=false`），既不覆盖输入框也不动草稿；只有用户手点发送（不传参）才清框删草稿。发送与草稿两件事解耦。
 
+## 回合失败横幅：报错跨重载可见（2026-12-09）
+
+BOSS 实报：「客户端有报错，页面内恢复的对话并没有反馈报错信息」——排查发现错误在**两个层面**被吞：
+
+**后端吞**（`lib/embed/index.js`）：旧 `close` 分支只在「零输出且无 stderr」时才报退出码；CLI 跑到一半崩（有部分输出）或 stderr 有内容时 `finish()` 不带任何文案，SSE 只收到一个裸 `done`——前端连 err 事件都收不到。现在：**非零退出码一律报**，附 stderr 尾巴（`进程异常退出（码 N）\n<stderr 末 1200 字>`）；stderr 兜底加 `!extraErrText` 守卫防与 close 分支重复报两条。
+
+**前端冲**（`public/js/embed.js` / `chat.js`）：err 事件到达时 `appendLiveMsg` 贴的即时气泡在 #chat 里，但 `sendEmbed` 收尾必调 `openSession` 重载正文 → `renderChat` 整体 innerHTML 重建 #main，**错误气泡连节点一起被冲掉**；刷新页面更是一片空白。现在 `state.turnErrs = Map`（key=会话 file，值 `{text, at}`）：回合带错结束就 `recordTurnErr` 登记（存 localStorage `opensession.turnerrs`，与 drafts/queue 同生命周期、同 pruneDrafts 孤儿清理），`renderChat` 尾部 `renderTurnErrBanner()` 按当前会话重画**常驻红色横幅**（结构对齐 msgHtml 卡片，带「✕ 知道了」）。五个入口全覆盖：sendEmbed（err/请求失败）、restoreRun（续播 err/attach 失败）、createInPage / forkInPage（created 已落盘但回合中途失败→错记到新会话 file 上）。清除时机：该会话下一次成功回复（live 或 think 非空）自动 `clearTurnErr`；占用拒收**不算**回合失败（有专门的占用横幅+放回输入框路径，按文案 `/占用/` 排除）。
+
+**验证**：假 id 的 codex resume 实测——后端 SSE 吐 `err: codex 进程异常退出（码 1）…no rollout found…`；前端横幅显示完整报错；整页刷新后 `loadDrafts` 恢复记录、openSession 重画横幅；「知道了」清除 DOM 与存储。Playwright 控制台 0 报错。
+
 ## 占用检测 + 对话分身（2026-12-07）
 
 resume 之前先确认没有**同类 agent 进程**还持有这个会话文件（`lib/occupancy.js`）。背景实测：会话在 VSCode Codex 插件里开着时 app-server 对 rollout 文件持有句柄，页面内 resume 进程能起但审批被非交互模式直接 reject，新消息不落盘——用户看到「发了消息但对话不显示」。
@@ -1780,6 +1790,9 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
 - **嵌套弹窗的 z-index 要按「谁唤起谁」排**：`#dirmodal` 最初 11（只嵌在 `#modal` 9 之上），后来 Fan-out(55)、群聊(60) 也复用它，不改层级就会被宿主弹窗盖住——表现为「点了 📁 没反应」。复用型浮层（目录选择器、命令面板）应统一高于所有宿主弹窗。
 - **待办/用量首开 6s 的锅在「串行 + 无内容缓存」**：列表有缓存不代表点开就快——待办要逐会话 `loadMsgs`、用量要逐文件读 usage 行，原代码都是串行 for，394MB 全卡在磁盘等待。改法见 DESIGN §3.14：文件级 (mtime,size) 缓存 + 4 并发池 + 启动预热。**预热坑**：`scanTodos({limit:1})` 只解析头部几个会话就 break，等于没预热，重启后首查仍 12s；预热必须跑默认全量、丢弃结果。
 - **常驻内存别盯着缓存砍，先看整文件行数组**：稳态 RSS 175MB、重启瞬间 VmHWM 冲到 1.2GB。缓存（search 400 条 / token 500 条）存的是解析后正文，实测全部才 3.2M 字符——是正向投资，砍它只会变慢。真正失控的是 `readLines` 把整个 jsonl（单文件最大 99MB）**整行数组**攒进内存再解析，「行数组 + 每行 JSON」双份驻留；叠加预热 `Promise.all([usage,todos])` = 同一刻 8 个大文件并发，堆被撑高后 V8 不主动还 OS。改法见 DESIGN §3.15：流式 `forEachLine`（parseSession/tokensFromFile 逐行不攒数组）+ 预热改串行 `.then()` + wrapper `--max-old-space-size=384`。实测峰值 1.2GB→207MB、稳态 175MB→142MB，接口仍秒开。
+- **`renderChat` 整体重建会把即时气泡冲掉**：`sendEmbed` 收尾必调 `openSession` → `renderChat` innerHTML 重画 #main，`appendLiveMsg` 贴的错误气泡连带节点一起蒸发，刷新后更是什么都不剩。凡是「回合终态要留下可见痕迹」的信息，必须登记到会话级 Map（`state.turnErrs`）+ localStorage，由 `renderChat` 尾部统一重画——不能只靠即时 DOM。
+- **后端错误兜底条件过严会静默**：`close` 分支原来是 `code!==0 && !gotAny && !errBuf` 才报——CLI 跑到一半崩（有部分输出、stderr 有字）时一个 `err` 事件都不发，前端只收到裸 `done`。改成非零退出码一律报（附 stderr 尾巴），同时给 stderr 兜底加 `!extraErrText` 守卫，防止同一次失败推两条重复报错。
+- **占用拒收 ≠ 回合失败**：`r.errs` 里混着占用文案（走「放回输入框+刷新占用横幅」的专门路径），`recordTurnErr` 前必须按 `/占用/` 排除，否则同一件事出现两条红横幅。
 - **前端不再内嵌在 Node 模板字符串里**：拆分后 HTML/CSS/JS 是独立文件，不存在模板转义问题。
 - **列表按钮不要用内联 `onclick` 拼路径**：会话路径含中文、括号、单引号时会打断属性。
   `delbtn` 改成 DOM API + `addEventListener` 绑定（实测 `SP_TEST_(3).jsonl` 这类括号路径能正常删）。

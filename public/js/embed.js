@@ -358,10 +358,12 @@ function stashDraft() {
    存 localStorage；会话被删后其草稿键成孤儿，由 loadDrafts 按现有列表清掉。 */
 const DRAFTS_KEY = "opensession.drafts";
 const QUEUE_KEY = "opensession.queue";
+const TURNERR_KEY = "opensession.turnerrs";
 function persistDrafts() {
   try {
     localStorage.setItem(DRAFTS_KEY, JSON.stringify([...state.drafts.entries()]));
     localStorage.setItem(QUEUE_KEY, JSON.stringify(state.queue || []));
+    localStorage.setItem(TURNERR_KEY, JSON.stringify([...state.turnErrs.entries()]));
   } catch {}
 }
 function loadDrafts() {
@@ -370,10 +372,12 @@ function loadDrafts() {
     if (Array.isArray(d)) state.drafts = new Map(d);
     const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "null");
     if (Array.isArray(q)) state.queue = q;
+    const e = JSON.parse(localStorage.getItem(TURNERR_KEY) || "null");
+    if (Array.isArray(e)) state.turnErrs = new Map(e);
   } catch {}
   pruneDrafts();
 }
-// 孤儿清理：引用的会话已经不存在（被删/被回收）就丢它的草稿与排队消息
+// 孤儿清理：引用的会话已经不存在（被删/被回收）就丢它的草稿、排队消息、失败记录
 function pruneDrafts() {
   if (!state.sessions || !state.sessions.length) return;
   const alive = new Set(state.sessions.map((s) => s.file));
@@ -383,6 +387,56 @@ function pruneDrafts() {
   if (state.queue && state.queue.length) {
     state.queue = state.queue.filter((m) => !m.owner || m.owner === "" || alive.has(m.owner));
   }
+  for (const k of [...state.turnErrs.keys()]) {
+    if (!alive.has(k)) state.turnErrs.delete(k);
+  }
+  persistDrafts();
+}
+
+/* ---- 回合失败横幅（2026-12-09，BOSS 实报「客户端报错，页面恢复的对话不反馈」）----
+   页面内恢复的回合失败时（CLI 异常退出 / 超时 / 请求被拒 / 续播断链），后端会
+   发 err，前端 appendLiveMsg 贴一条即时气泡 —— 但收尾的 openSession 重载会把
+   整个 #main 重建掉，那条气泡连节点一起被冲掉。用户切走再回来或直接刷新，
+   报错凭空消失，看着就是「发了没反应」。
+   解决：回合带错结束时把失败原因登记进 state.turnErrs（按会话 file，存 localStorage
+   跨刷新保留），renderChat 尾部据此重画一条**常驻**失败横幅；该会话下一次成功
+   回复则自动清除，手动「知道了」也可临时关闭。
+   注意：占用被拒不算回合失败——那条有专门的占用横幅 + 放回输入框，调用方已过滤。 */
+function recordTurnErr(file, text) {
+  if (!file) return;
+  state.turnErrs.set(file, { text: String(text || "回合失败").slice(0, 2000), at: Date.now() });
+  persistDrafts();
+}
+function clearTurnErr(file) {
+  if (file && state.turnErrs.delete(file)) persistDrafts();
+}
+function dismissTurnErr() {
+  const s = state.active;
+  if (s && s.file) clearTurnErr(s.file);
+  const chat = document.getElementById("chat");
+  const n = chat && chat.querySelector(".msg.turnfail");
+  if (n) n.remove();
+}
+// renderChat 尾部调用：当前会话若登记了失败，就在正文末尾补一条常驻横幅。
+// 结构对齐 appendLiveMsg（.who + .bubble），保证与历史消息排版一致。
+function renderTurnErrBanner() {
+  const s = state.active;
+  const e = s && s.file && state.turnErrs.get(s.file);
+  if (!e) return;
+  const chat = document.getElementById("chat");
+  if (!chat || chat.querySelector(".msg.turnfail")) return; // 幂等：不重复插
+  const div = document.createElement("div");
+  div.className = "msg assistant errmsg turnfail";
+  const hhmm = new Date(e.at);
+  const time = String(hhmm.getHours()).padStart(2, "0") + ":" +
+    String(hhmm.getMinutes()).padStart(2, "0");
+  div.innerHTML = '<div class="who"><i class="dot"></i><b class="role">页面内回合失败</b>' +
+    '<span class="time">' + time + '</span><span class="tag">页面内</span></div>' +
+    '<div class="bubble raw">⚠ ' + esc(e.text) +
+    ' <button class="errdismiss" onclick="dismissTurnErr()" ' +
+    'title="已知晓，关闭并清除这条提示">✕ 知道了</button></div>';
+  chat.appendChild(div);
+  scrollChatBottom();
 }
 
 // ---- 流式消息 ----
@@ -813,9 +867,12 @@ async function restoreRun() {
       "/api/run/attach?runId=" + encodeURIComponent(ctx.runId) + "&since=0",
       { method: "GET" }, st, bubble, wrapCreated);
   } catch (e) {
+    const msg = "续播失败: " + (e && e.message || e);
     if (bubble && bubble.isConnected) {
-      appendLiveMsg("assistant", "⚠ 续播失败: " + (e.message || e), "errmsg");
+      appendLiveMsg("assistant", "⚠ " + msg, "errmsg");
     }
+    // 续播都接不回去（run 已过期 / 服务重启）——用户更得知道这个回合没了
+    if (!m.create && !m.fork && m.file) recordTurnErr(m.file, msg);
   } finally {
     endLiveCard(rec);
   }
@@ -828,6 +885,15 @@ async function restoreRun() {
   if (st.created) {
     if (await settleCreated(st.created)) { clearRunCtx(); return; }
     return afterCreate(st.created);
+  }
+  // 续播结束时同步回合状态：带错 → 登记横幅（openSession 重建后仍可见）；
+  // 有产出 → 撤旧错。占用文案同样排除（接管横幅另有路径）。
+  if (m.file) {
+    if (st.errs && st.errs.length && !/占用/.test(st.errs.join(""))) {
+      recordTurnErr(m.file, st.errs.join("\n"));
+    } else if (st.live || st.think) {
+      clearTurnErr(m.file);
+    }
   }
   if (!st.live && !st.think) {
     const wrap = bubble && bubble.parentElement;
@@ -973,9 +1039,17 @@ async function sendEmbed(presetText) {
         persistDrafts();
         toast("消息未发出（会话被占用），已放回输入框");
       }
+    } else if (r.errs && r.errs.length) {
+      // 回合真正失败（CLI 异常退出 / 超时 / 未知错误）：登记进 turnErrs，
+      // 收尾 openSession 重建 #main 后由 renderChat 重画常驻横幅（见函数注释）。
+      recordTurnErr(owner.file, r.errs.join("\n"));
+    } else if (live || think) {
+      clearTurnErr(owner.file);   // 本轮有产出即视为恢复，撤掉旧失败横幅
     }
   } catch (e) {
-    if (!bubble || bubble.isConnected) appendLiveMsg("assistant", "⚠ 请求失败: " + e, "errmsg");
+    const msg = "请求失败: " + (e && e.message || e);
+    if (!bubble || bubble.isConnected) appendLiveMsg("assistant", "⚠ " + msg, "errmsg");
+    recordTurnErr(owner.file, msg);
   }
 
   // 收尾收拾：只有思考、没有正文时（模型想了但没答），把空正文气泡摘掉，
@@ -1130,6 +1204,8 @@ async function forkInPage() {
   } finally {
     state.creating = false;
   }
+  // 已建出新会话但回合中途报错 → 错挂到新会话上记档，adopt 重载后横幅照显示
+  if (failed && created && created.file) recordTurnErr(created.file, failed);
 
   if (bubble && bubble.isConnected) markSettled(bubble);
   if (!live && think && bubble && bubble.isConnected) bubble.remove();
@@ -1266,6 +1342,9 @@ async function createInPage({ tool, cwd, message }) {
   } finally {
     state.creating = false;
   }
+  // 已 adopt 进真会话后回合才报错 → 视图切走了，末尾的「没有创建成功」提示
+  // 画不到屏幕上；错必须挂到新会话记档，重载后由失败横幅显示
+  if (failed && created && created.file) recordTurnErr(created.file, failed);
 
   // 先判断草稿视图还在不在：下面没正文时会把这个 bubble 连壳删掉，
   // 删完 isConnected 就是 false，不能再拿它当「用户切走了」的证据。

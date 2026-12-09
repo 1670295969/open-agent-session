@@ -73,6 +73,12 @@ state.liveCards = new Map();
 // 用户发现写的东西没了，和「思考中消失」一样是状态丢失。见 embed.js。
 state.drafts = new Map();
 state.queue = state.queue || [];
+// turnErrs: 会话最近一次页面内回合的失败原因（key = 会话 file）。
+// 2026-12-09 BOSS 实报「客户端报错时页面恢复的对话不反馈错误」——错误气泡
+// 挂在 #chat 里，回合收尾的 openSession 重载会把它连节点一起冲掉，切走再回来/
+// 刷新后什么痕迹都没有。现在回合带错收尾就登记进这里，renderChat 尾部按
+// 当前会话重画常驻横幅；下一轮成功自动清除。存 localStorage 跨刷新保留。
+state.turnErrs = new Map();
 
 const $ = (s) => document.querySelector(s);
 
