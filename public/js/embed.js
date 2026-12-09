@@ -340,7 +340,7 @@ function ensureThinkBox(bubble, live, placeholder) {
   // 实时对话期间默认展开 —— 这是「正在对话时能看到思考」的核心；
   // 历史会话里是折叠的，两者行为不同是有意的。
   box.open = true;
-  box.innerHTML = '<summary>💭 思考过程 <span class="tmeta"></span></summary>' +
+  box.innerHTML = '<summary><span class="temoji">💭</span> 思考过程 <span class="tmeta"></span></summary>' +
     '<div class="tbody raw">' + (placeholder || "") + "</div>";
   if (placeholder) box.dataset.placeholder = "1";
   wrap.insertBefore(box, bubble);
@@ -400,7 +400,7 @@ function repaintLive(rec) {
   bubble.textContent = st.live || "";
   if (st.think) {
     const tb = ensureThinkBox(bubble, st.live);
-    if (tb) tb.textContent = st.think;
+    if (tb) { tb.textContent = st.think; if (tb.parentElement) delete tb.parentElement.dataset.placeholder; }
   }
 }
 function reattachLiveCards(owner) {
@@ -432,6 +432,7 @@ function settleThink(bubble, think) {
   const tb = box.querySelector(".tbody");
   const meta = box.querySelector(".tmeta");
   if (tb && think) {
+    delete box.dataset.placeholder; // 有真实内容：流光占位视觉到此为止
     if (state.mdOff) { tb.className = "tbody raw"; tb.textContent = think; }
     else { tb.className = "tbody"; tb.innerHTML = mdToHtml(think); }
   }
@@ -547,6 +548,9 @@ async function consumeStream(url, init, st, bubble, onCreated) {
           const tb = ensureThinkBox(bubble, st.live);
           if (tb) {
             tb.textContent = st.think;
+            // 占位「（推理中…）」被真实增量顶掉：必须摘掉流光标记，
+            // 否则真思考文字也一直在 shimmer（占位视觉 = 还没内容，互斥）。
+            if (tb.parentElement) delete tb.parentElement.dataset.placeholder;
             // 滚思考块内部，而不是把整页滚到思考末尾 —— 否则正文会被顶出视野
             tb.scrollTop = tb.scrollHeight;
             const meta = tb.parentElement && tb.parentElement.querySelector(".tmeta");

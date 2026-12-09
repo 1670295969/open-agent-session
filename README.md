@@ -759,6 +759,17 @@ opensession 回归，VSCode 插件那边同样看不到。排查方法：`grep -
 （`dataset.placeholder` 识别，不能谎称推理过）。新建/分身**不预建**——那条路径
 占位语义是「创建中」，多半卡在 CLI 启动/落盘而不是模型思考。
 
+**占位块动画**（`public/app.css`，均为 CSS animation，JS 只加类/标记）：
+`.think.live` 边框呼吸辉光 `thinkGlow`（走 box-shadow 不走 border，避免布局抖动）
++ 一次性入场 `thinkIn`；summary 里 💭 包 `<span class="temoji">` 做摇摆 `thinkFloat`
+（必须包 span，emoji 文本节点无法单独选中）；`[data-placeholder] .tbody` 文字流光
+`thinkShimmer`（background-clip:text，`color:transparent`——Chrome 下读
+`computedStyle.color` 仍是原色，要看 `-webkit-text-fill-color`）；`.live[open] .tbody::after`
+闪烁光标 `thinkCaret` 制造「还在写」的连续感（codex 增量整段到达不逐字）。
+**增量到达即 `delete dataset.placeholder`**（consumeStream / repaintLive / settleThink
+三处同步摘），流光与真实内容互斥；终态去 `live` 类后全部动画自然停止。
+`prefers-reduced-motion` 全局开关在文件里已有，动效自动豁免。
+
 前端实现（`public/js/embed.js`）：
 
 - `ensureThinkBox()` 默认**懒建**：真收到 think 增量才插 `<details>`，

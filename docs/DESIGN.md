@@ -90,6 +90,7 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **背景**（BOSS 实报「对话思考中怎么没有提示了」）：思考块旧行为是「收到 think 增量才懒建」；2026-12-09 起 codex 各家供应商（codex-for-me/muze/rsu 同步）把 reasoning 改成加密推理——rollout 里 `"summary":[], "encrypted_content":"gAAAA…"`，`-c model_reasoning_summary=detailed` 也救不回来。恢复回合全程只剩一行静态「思考中…」，肉眼无法区分「在想但看不到」和「功能坏了」。排查定责方法：`grep -c '"summary":\[{' ~/.codex/sessions/<日期>/*.jsonl` 对比新旧。
 - **方案**：`runEmbedStream()` 对恢复回合开场即 `ensureThinkBox(bubble, "", "（推理中…）")` 预建带呼吸「进行中」标记的展开块（复用既有 `.think.live` CSS）；真收到增量照常覆盖；终态 `st.think` 为空则 `settleThink()` 按 `dataset.placeholder` 摘掉占位块。codex adapter 的 token 数兜底（`reasoning_output_tokens` → emitThink）在预建块之后到达，两者天然衔接。
 - **取舍**：① 新建/分身**不预建**——那条路径占位语义是「创建中」（多卡在 CLI 启动/落盘，不是模型思考），预建反而误导；② 终态无增量时**摘掉而非留说明文案**——「模型进行了推理但未导出」只有 token 兜底事件能证实，没有事件就下这句是谎称，宁缺毋滥；③ 不动 adapter 懒建默认值、只在恢复入口显式传 placeholder——pi/dsh/claude 路径行为零变化。
+- **占位块动画（fe3eff8 补强）**：等待是静态文本时「活着」的感觉仍不足，加五项纯 CSS 动效——`.think.live` 边框呼吸辉光（走 box-shadow 不走 border，改 border 宽度会抖布局）+ 一次性入场淡入；💭 摇摆（须包 `<span class="temoji">`，emoji 文本节点无法单独选中）；`[data-placeholder]` 占位文字流光（background-clip:text + color:transparent，与真实内容互斥——增量到达即 `delete dataset.placeholder`，consumeStream/repaintLive/settleThink 三处同步摘）；展开态末尾闪烁光标（codex 增量整段到达不逐字，靠光标补「还在写」的连续感）。取舍：全部 CSS animation 零 JS 定时器，去 `live` 类即全停；`prefers-reduced-motion` 全局豁免早已就位。验证坑：Chrome 下流光生效时 `computedStyle.color` 仍读回原色，要看 `-webkit-text-fill-color`。
 
 ### 3.3 群聊：串行泵 + resume 成员
 

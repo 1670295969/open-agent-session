@@ -657,8 +657,48 @@ button.primary:hover { background: linear-gradient(180deg, #4681d8, #3070c4); bo
 /* 页面内实时会话的思考块（public/js/embed.js 边收边写）：
    和历史会话共用 .think 外观，只是多了个进行中标记 + 更矮的高度上限，
    免得边想边说时把正文顶出视野。 */
-.msg .think.live { border-style: solid; border-color: rgba(110, 168, 255, .3); }
+.msg .think.live {
+  border-style: solid; border-color: rgba(110, 168, 255, .3);
+  /* 双重动效：边框呼吸辉光（持续）+ 入场淡入下沉一次。
+     辉光走 box-shadow 不走 border —— 改 border 会抖动布局。 */
+  animation: thinkGlow 2.4s ease-in-out infinite, thinkIn .28s ease-out;
+}
+@keyframes thinkGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(110, 168, 255, 0); }
+  50% { box-shadow: 0 0 16px -3px rgba(110, 168, 255, .3); }
+}
+@keyframes thinkIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .msg .think.live > summary { color: #9fb4d8; }
+/* 💭 轻微摇摆：由 embed.js 包在 <span class="temoji"> 里才能单独选中 */
+.msg .think.live .temoji {
+  display: inline-block; animation: thinkFloat 1.8s ease-in-out infinite;
+}
+@keyframes thinkFloat {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-2px) rotate(-8deg); }
+}
+/* 预建占位（「（推理中…）」，dataset.placeholder 标记）：文字做成流光，
+   和真收到增量后的静态文字区分开 —— 一眼知道现在是「等」不是「卡」。 */
+.msg .think[data-placeholder] .tbody {
+  background: linear-gradient(90deg, #7d8590 25%, #cdd6e4 50%, #7d8590 75%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: thinkShimmer 1.8s linear infinite;
+}
+@keyframes thinkShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+/* 进行中的思考正文尾部挂闪烁光标（仅展开时）—— 增量整段到达、不逐字流，
+   靠光标制造「还在写」的连续感。 */
+.msg .think.live[open] .tbody::after {
+  content: "▍"; color: #8fbcff; margin-left: 1px;
+  animation: thinkCaret 1s step-end infinite;
+}
+@keyframes thinkCaret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 .msg .think.live > summary::after {
   content: "进行中"; margin-left: 2px; padding: 1px 7px; border-radius: var(--r-pill);
   font-size: 10.5px; color: #a9c8ff; background: rgba(110, 168, 255, .16);
