@@ -36,18 +36,22 @@ if ("serviceWorker" in navigator) {
         <span class="mmwrap" id="mmwrap">
           <button class="iconbtn" id="mmbtn" onclick="mainMenu(event)" aria-haspopup="true" aria-expanded="false" title="菜单：刷新 / 网关 / 增强面板 / 侧栏">☰</button>
           <div id="mainmenu" role="menu">
-          <button onclick="mainMenuAct('refresh')">↻ 刷新会话列表</button>
-          <button onclick="mainMenuAct('rooms')">👥 群聊（多 Agent 会话室）</button>
-          <button onclick="mainMenuAct('cockpit')">🎛 指挥看板（多会话指挥）</button>
-          <button onclick="mainMenuAct('opened')">🔓 未关闭会话<span id="opened-badge" class="cnt" style="display:none"></span></button>
-          <button onclick="mainMenuAct('gateway')">🔀 网关（供应商 / 模型寻址）</button>
+            <button onclick="mainMenuAct('refresh')">↻ 刷新会话列表</button>
             <div class="mm-sep"></div>
-            <button onclick="mainMenuAct('todos')">🧰 增强面板 · 待办</button>
-            <button onclick="mainMenuAct('usage')">📊 增强面板 · Token 用量</button>
-            <button onclick="mainMenuAct('worktree')">🌳 增强面板 · Worktree</button>
-            <button onclick="mainMenuAct('providers')">⚙️ 增强面板 · Provider 配置</button>
+            <div class="mm-label">会话工作台</div>
+            <button onclick="mainMenuAct('rooms')" title="一房多 agent，互相可见、接力干活">👥 群聊<span class="mm-hint">多 Agent 会话室</span></button>
+            <button onclick="mainMenuAct('cockpit')" title="多个会话同屏指挥，卡上直接发消息/停止">🎛 指挥看板<span class="mm-hint">多会话同屏</span></button>
+            <button onclick="mainMenuAct('opened')" title="页面外仍开着的 agent 进程，逐条可关">🔓 未关闭会话<span id="opened-badge" class="cnt" style="display:none"></span></button>
             <div class="mm-sep"></div>
-            <button data-side onclick="mainMenuAct('side')">« 隐藏左侧列表（Ctrl+B）</button>
+            <div class="mm-label">工具面板</div>
+            <button onclick="mainMenuAct('todos')" title="会话里沉淀的待办清单">🧰 待办</button>
+            <button onclick="mainMenuAct('usage')" title="各工具 Token 消耗统计">📊 Token 用量</button>
+            <button onclick="mainMenuAct('worktree')" title="git 任务隔离 / 生命周期清理">🌳 Worktree</button>
+            <button onclick="mainMenuAct('providers')" title="CLI 路径 / 参数 / 环境变量 / 多账号影子 home">⚙️ Provider 配置</button>
+            <div class="mm-sep"></div>
+            <div class="mm-label">系统</div>
+            <button onclick="mainMenuAct('gateway')" title="供应商池 + 协议翻译，本地 AI 网关">🔀 网关<span class="mm-hint">供应商 / 模型寻址</span></button>
+            <button data-side onclick="mainMenuAct('side')">« 隐藏左侧列表<span class="mm-hint">Ctrl+B</span></button>
           </div>
         </span>
         <button id="newbtn" onclick="openNew()">＋<span class="btnlong"> 新建会话</span></button>

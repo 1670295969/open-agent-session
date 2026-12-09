@@ -34,9 +34,11 @@ function mainMenu(e) {
   const btn = document.getElementById("mmbtn");
   if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
   if (open) {
+    // 文案随状态变；保留 .mm-hint 副文案结构（textContent 会抹掉 span）
     const side = document.querySelector("#mainmenu button[data-side]");
-    if (side) side.textContent = state.sideCollapsed
-      ? "» 显示左侧列表（Ctrl+B）" : "« 隐藏左侧列表（Ctrl+B）";
+    if (side) side.innerHTML = (state.sideCollapsed
+      ? "» 显示左侧列表" : "« 隐藏左侧列表")
+      + '<span class="mm-hint">Ctrl+B</span>';
   }
 }
 

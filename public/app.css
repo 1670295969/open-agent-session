@@ -95,19 +95,29 @@ html.side-collapsed #bar { padding-left: 108px; }
 #head h1 .mmwrap { position: relative; display: flex; }
 #mainmenu {
   display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 70;
-  min-width: 218px; padding: 5px; border-radius: 9px;
+  min-width: 248px; padding: 5px; border-radius: 9px;
   background: var(--panel2); border: 1px solid var(--border);
   box-shadow: 0 10px 28px -8px rgba(0, 0, 0, .75), 0 2px 6px rgba(0, 0, 0, .4);
 }
 #head h1 .mmwrap.open #mainmenu { display: block; }
 #head h1 .mmwrap.open #mmbtn { background: var(--surf-2); border-color: #4d525b; color: #fff; }
 #mainmenu button {
-  display: block; width: 100%; text-align: left;
+  display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
   padding: 8px 11px; font-size: 13.5px; border: none; border-radius: 6px;
   background: transparent; color: #d3d8e0; white-space: nowrap;
 }
 #mainmenu button:hover { background: var(--accent); color: #12161d; font-weight: 600; }
 #mainmenu .mm-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+/* 分组小标题：只作视觉分区，不可点 */
+#mainmenu .mm-label {
+  padding: 7px 11px 3px; font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  color: var(--dim); text-transform: none; user-select: none;
+}
+/* 菜单项右侧淡化副文案（原「（多 Agent 会话室）」括号内容的替代） */
+#mainmenu .mm-hint {
+  margin-left: auto; font-size: 11.5px; color: var(--dim); font-weight: 400;
+}
+#mainmenu button:hover .mm-hint { color: #2a3444; }
 #search {
   width: 100%; padding: 8px 11px; background: var(--panel2); border: 1px solid var(--border);
   border-radius: 6px; color: var(--txt); outline: none; font-size: 14.5px;
