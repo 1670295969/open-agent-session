@@ -22,6 +22,8 @@ const HELP = `opensession-memory — OpenSession 共同记忆（五家同源，�
   put "标题：内容" [--author 工具名] [--tags a,b]
                                     记一条结论进共享库（不进常驻 prompt）
   search "关键词" [--budget 600] [--limit 3] [--list] [--json]
+  grep "词1 词2" [--list] [--budget N] [--limit N] [--json]
+                                    字面兜底：任一命中即列出（不打分排序），用于确认库里有没有
                                     按关键词召回；--list 只给命中标题，最省 token
   since --agent <工具名> [--budget 600] [--no-advance] [--json]
                                     只取没读过的新增条目，默认自动推进水位
@@ -36,6 +38,7 @@ const HELP = `opensession-memory — OpenSession 共同记忆（五家同源，�
   freeze [on|off|status] [--reason 文本]
                                     冻结/解冻五家同步；冻结期库照常更新，但一个字节都不写五家
   stats [--json]                    token 占用与省量统计
+  fullmd [--json]                   重建全库正文快照（五家用 grep 兜底，固定路径）
   conf [<seq|id> <verified|reported|unverified>] [--json]
                                     查看/标注条目可信度（不标的条目视为未复核）
   restore <seq[,seq...]|all>        从归档恢复条目（同时解除防复活指纹）
@@ -149,6 +152,23 @@ async function main() {
     return;
   }
 
+  if (cmd === "grep") {
+    const q = pos.join(" ").trim();
+    if (!q) return die("需要关键词（多个词用空格分隔，任一命中即返回）");
+    const r = M.grepAll(q, {
+      budget: Number(opt.budget) || undefined,
+      limit: Number(opt.limit) || undefined,
+      list: !!opt.list,
+    });
+    if (isJson(opt)) return out(JSON.stringify(r, null, 2));
+    if (!r.text) return out(`未命中（共 ${r.total} 条）。换更短或更通用的词，或看 opensession-memory topics。`);
+    out(`字面命中 ${r.matched} 条（词：${r.terms.join(" | ")}），返回 ${r.items.length} 条，约 ${r.tokens} tokens：`);
+    out(r.text);
+    if (r.truncated) out("（还有命中未列出；加词缩小范围，或调大 --budget / --limit）");
+    out(`全文快照：${require("../lib/memory/snapshot").FILE}（需要逐字核对原文时直接 grep 这个文件）`);
+    return;
+  }
+
   if (cmd === "since") {
     const agent = opt.agent || pos[0];
     if (!agent) return die("需要 --agent <工具名>");
@@ -256,6 +276,17 @@ async function main() {
     out(`朴素全量   ≈ ${s.naiveTokens} tokens（把整库塞进 prompt）`);
     out(`常驻层相对全量: ${s.savedVsNaive >= 0 ? "省 " : "多 "}${Math.abs(s.savedVsNaive)}%`);
     out(`朴素方案每增 100 条 ≈ +${s.naiveGrowthPer100} tokens/会话；本方案 +0`);
+    return;
+  }
+
+  if (cmd === "fullmd") {
+    const snap = require("../lib/memory/snapshot");
+    const r = snap.write(M.load(), { force: !!opt.force });
+    const s = snap.status();
+    if (isJson(opt)) return out(JSON.stringify({ ...r, file: s }, null, 2));
+    out(`全文快照: ${r.path}`);
+    out(`条目 ${r.items} 条 · ${Math.round(r.bytes / 1024)} KB(${r.chars} 字符) · ${r.written ? "已重建" : "内容未变，跳过写盘"}`);
+    out(`五家用法: grep -n -B3 -A10 "关键词" ${r.path}`);
     return;
   }
 

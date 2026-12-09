@@ -35,12 +35,16 @@ function banner(msg, kind) {
 function renderStats(s) {
   const saved = s.savedVsNaive;
   const cf = s.confidence || { verified: 0, reported: 0, unverified: 0 };
+  const snap = s.snapshot || { exists: false, kb: 0 };
   const cells = [
     ["常驻注入", s.residentTokens + " tk", "每会话一次，固定；不随条目增长", "hi"],
     ["按需召回上限", s.recallBudgetTokens + " tk", "命中才花，平时 0", ""],
     ["朴素全量注入", s.naiveTokens + " tk", "把整库塞进 prompt", ""],
     ["常驻层相对全量", (saved >= 0 ? "省 " : "多 ") + Math.abs(saved) + "%", "每增 100 条，朴素方案约 +" + s.naiveGrowthPer100 + " tk/会话", saved >= 0 ? "hi" : ""],
     ["可信度", "已复核 " + cf.verified, "未复核(有证据) " + cf.reported + " · 推测待验 " + cf.unverified, cf.unverified ? "" : "hi"],
+    // 全文快照：给五家的字面兜底通道，随库自动重建；不进 prompt，只有调用时才读
+    ["全文兜底", snap.exists ? snap.kb + " KB" : "未生成",
+      "memory-full.md · grep 子命令 · 随库自动重建", snap.exists ? "" : "bad"],
   ];
   $("stats").innerHTML = cells.map((c) =>
     `<div class="stat ${c[3]}"><div class="k">${esc(c[0])}</div><div class="v">${esc(c[1])}</div><div class="d">${esc(c[2])}</div></div>`).join("");
