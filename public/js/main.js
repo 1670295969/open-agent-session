@@ -60,6 +60,8 @@ function mainMenuAct(act) {
   if (act === "usage") return toolsOpen("usage");
   if (act === "worktree") return toolsOpen("worktree");
   if (act === "providers") return toolsOpen("providers");
+  // 共同记忆是独立页（自带滚动布局，不能塞进 app.css 的 100vh flex 容器）
+  if (act === "memory") { window.open("/memory.html", "_blank", "noopener"); return; }
   if (act === "side") return toggleSide();
 }
 

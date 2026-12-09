@@ -31,6 +31,7 @@
 | Provider 配置 | 每个 CLI 的 bin / 附加参数 / 环境变量 / shadow home 多账号（借鉴 T3 Code） | `lib/providers.js`、`public/js/providers.js` |
 | 群聊（多 Agent 会话室） | 一房多 agent，服务端串行泵调度，broadcast / mention 两模式，互@链式应答 | `lib/groupchat/` |
 | 全局记忆库（黑板） | 跨房间、跨会话的 KV 长期记忆，按水位增量投喂 | `lib/board.js` |
+| 共同记忆（五家同源） | 库存各家对话分析出的**问题结论与踩坑经验**；一份事实源 → 五家字节级相同的极简常驻区块（指引 + 领域加权主题索引；core 可空，行为规范不入库）+ 按 token 预算的按需检索（含最省 tk 的标题清单模式）/ 水位增量；历史结论增量导入 + 每天 09:00 定时自愈；**可信度三档**（已复核 / 未复核 / 推测，随检索结果标注）；**同步冻结开关**可让库照常更新但零写入五家并可核查 md5 基线；独立于 magpie | `lib/memory/`、`lib/api/memory.js`、`bin/opensession-memory.js`、`public/memory.html` |
 | 飞书 / Lark 桥 | 长连接把一个飞书会话绑一个房间，在群里 @ 机器人即可驱动房间 | `lib/feishu/` |
 | Worktree 隔离 | git worktree 任务沙箱：diff 审查 / 一键回流 / 删除保护 / fan-out 并行对比 / 生命周期清理（merged+不活跃判定、prune、定时巡检） | `lib/worktree.js`、`public/js/wt.js` |
 | 本地 AI 网关 | 供应商池 + 四族协议翻译 + 多 key 轮换 + Agent 指向 | `lib/gateway/` |
@@ -1652,6 +1653,7 @@ T3 Code 的线程有 Settled / Working / Pinned / Snooze 四态；opensession「
 | GET | `/api/rooms` / `/api/room?id=` / `/api/room/events?id=` | 房间摘要列表 / 单房间全量 / 房间 SSE 事件流（`msg`/`mstart`/`mdelta`/`mthink`/`mdone`/`queue`/`room`） |
 | POST | `/api/room/create` `/api/room/send` `/api/room/stop` `/api/room/member` `/api/room/delete` `/api/room/board` | 建房 / 发言入队（`@名字` 可点名）/ 停当前回合 / 成员增删（`act:add` 支持 `remote:{url}`+`remoteDir`+`session` 续接）/ 删房 / 房间读写黑板 |
 | GET / POST | `/api/board` `/api/board/put` `/api/board/del` `/api/board/clear` | 全局记忆库（黑板）：KV 读 / 写 / 删 / 清空（`lib/board.js`） |
+| GET / POST | `/api/memory/state` `/stats` `/verify` `/search`（`?mode=list` 标题清单）`/since` `/core` `/put` `/del` `/sync` `/strip` `/reset-watermark` `/block` `/topics` `/heal` `/heal-state` `/import-history` `/import-state` `/freeze` `/freeze-state` | 共同记忆：状态 / token 统计 / 五家一致性 / 预算检索 / 水位增量 / 设 core / 增删条目（自动同步，冻结期只算不写）/ 同步 / 回滚 / 重置水位 / 主题索引 / 自愈及记账 / 历史分析结论导入及记账 / 同步冻结开关与 md5 基线（`lib/memory/`） |
 | GET / POST | `/api/feishu/config` / `/api/feishu/start` `/api/feishu/stop` `/api/feishu/bind` / `/api/feishu/status` | 飞书/Lark 桥凭据、启停、会话↔房间绑定、连接状态 |
 | GET / POST | `/api/peers/config` | 本机对等身份 + 入站令牌 + 对端列表（token 不回传原文）/ 改开关 `enabled` `allowLocalTurn` 或 `rotToken` 换令牌 |
 | POST | `/api/peers/add` `/api/peers/ping` `/api/peers/del` | 配对新机器（先过 SSRF 校验再 hello 验令牌，通过才入库）/ 重测对端 / 解除配对 |

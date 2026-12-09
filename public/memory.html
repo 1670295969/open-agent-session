@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>共同记忆 · OpenSession</title>
+<link rel="icon" href="/icons/icon-32.png">
+<link rel="stylesheet" href="/memory.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>共同记忆 <span class="ver">v1</span></h1>
+      <p class="sub">共同记忆 = 各家对话里分析出的<b>问题结论与踩坑经验</b>。一份事实源 → 五家字节级相同的极简常驻区块 + 按需检索。零 magpie 依赖，CLI 可离线使用。</p>
+    </div>
+    <div class="hbtns">
+      <a class="btn ghost" href="/">返回 OpenSession</a>
+      <button class="btn" id="btn-refresh">刷新</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner">正在读取状态…</div>
+
+  <section class="card freeze" id="freeze-card">
+    <div id="freeze-state"></div>
+  </section>
+
+  <section class="stats" id="stats"></section>
+
+  <section class="card">
+    <div class="card-h">
+      <h2>都分析过哪些问题 <span class="tag">常驻主题索引 · 随库自动重算</span></h2>
+    </div>
+    <p class="hint">库里存的是五家对话分析出的结论与踩坑经验；下面的高频主题会压成一行写进五家常驻区块，让模型知道该查什么。</p>
+    <div id="topics" class="topics"></div>
+    <div class="row">
+      <button class="btn primary" id="btn-import">导入历史分析结论</button>
+      <button class="btn" id="btn-heal">立即自愈五家</button>
+      <span class="note" id="auto-note"></span>
+    </div>
+    <div id="auto-state" class="auto-state"></div>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <div class="card-h">
+        <h2>常驻核心记忆 <span class="tag">同步进五家全局指令文件</span></h2>
+        <span class="counter" id="core-count"></span>
+      </div>
+      <p class="hint">共同记忆只存「分析了哪些问题、总结了哪些经验」；称呼、验收、权限这类行为规范属于各家自己的用户记忆，不进本库。此层可留空（更省 token），条目增删会自动重算常驻主题索引。</p>
+      <textarea id="core" spellcheck="false" placeholder="留空即可；如需写，只写一句库定位说明，不要写行为规范…"></textarea>
+      <div class="row">
+        <button class="btn primary" id="btn-core">保存并同步五家</button>
+        <span class="note" id="core-note"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">
+        <h2>五家同步状态 <span class="tag" id="hash-tag"></span></h2>
+      </div>
+      <div id="agents"></div>
+      <div class="row">
+        <button class="btn" id="btn-sync">立即同步</button>
+        <button class="btn" id="btn-verify">校验一致性</button>
+        <button class="btn danger" id="btn-strip" title="回滚：从五家指令文件移除本工具区块">移除区块</button>
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="card-h"><h2>按需检索 <span class="tag">命中才花 token，受预算限制</span></h2></div>
+    <div class="row">
+      <input id="q" placeholder="输入关键词，如：c02 / headless / 自检">
+      <button class="btn primary" id="btn-search">检索</button>
+      <label class="chk"><input type="checkbox" id="list-mode"> 只看标题（最省 tk）</label>
+      <span class="note" id="search-note"></span>
+    </div>
+    <pre id="search-out" class="out"></pre>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <h2>共享条目库 <span class="tag" id="entry-tag"></span></h2>
+    </div>
+    <p class="hint">条目正文不进常驻 prompt。五家通过 <code>opensession-memory search</code> / <code>since</code> / <code>topics</code> 读同一份库；页面只显示最近 40 条，其余用检索。</p>
+    <div class="row">
+      <input id="new-key" class="w-key" placeholder="标题（可选）">
+      <input id="new-text" class="grow" placeholder="结论内容，例如：xxx 的根因是 yyy">
+      <input id="new-author" class="w-author" placeholder="来源">
+      <button class="btn primary" id="btn-put">入库</button>
+    </div>
+    <div id="entries"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-h"><h2>给模型看的常驻区块</h2></div>
+    <pre id="block" class="out block"></pre>
+  </section>
+
+  <footer>
+    CLI：<code>opensession-memory search "关键词" --budget 600</code> ·
+    <code>opensession-memory topics</code> ·
+    <code>opensession-memory since --agent codex</code> ·
+    <code>opensession-memory import-history</code> ·
+    <code>opensession-memory put "标题：内容" --author pi</code>
+  </footer>
+</div>
+<script src="/js/memory.js"></script>
+</body>
+</html>

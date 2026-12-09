@@ -26,6 +26,7 @@ lib/router.js                  路由总入口：只做「前缀 → 域模块�
     ├── api/cockpit.js         指挥看板聚合（单端点 GET /api/cockpit）
     ├── api/providers.js       Provider CLI 配置域（/api/providers*）
     ├── api/rooms.js           会话室域（群聊 + 黑板 + 飞书桥）
+  ├── api/memory.js          共同记忆域（五家同源，独立于 magpie）
     ├── api/peer.js            对等协作域（入站 /api/peer/* + 管理 /api/peers/*）
     ├── api/misc.js            杂项（文件预览/目录/待办/用量）
     └── gateway/api.js+proxy   网关（/api/gw/* 管理 + /gw/v1/* 模型转发）
@@ -198,6 +199,94 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **方案**：把「回合终态失败」从一次性 DOM 提示升级为**会话级状态**。① 后端补齐兜底：非零退出码一律报（附 stderr 末 1200 字），stderr 兜底加 `!extraErrText` 守卫防重复推两条。② 前端 `state.turnErrs = Map<file, {text, at}>`，五个失败入口（sendEmbed err/请求异常、restoreRun 续播 err/attach 失败、createInPage/forkInPage created 落盘后中途失败）统一 `recordTurnErr` 登记；随 drafts/queue 一起持久化到 localStorage（`opensession.turnerrs`），复用 `pruneDrafts` 的孤儿清理（会话被删即丢记录）。③ `renderChat` 尾部 `renderTurnErrBanner()` 按当前会话 file 重画常驻红色横幅（结构对齐 msgHtml 消息卡片，带「✕ 知道了」）。④ 生命周期：该会话下一次成功回复（live 或 think 非空）自动清除——错误横幅不该在对话恢复正常后继续吓人；「知道了」手动清除。
 - **取舍**：① **按会话 file 记账而非按 run id**——用户的疑问是「这个对话现在什么状态」，run id 是瞬时的、刷新后就对不上；file 是稳定标识，与草稿/排队同一套键体系。② **占用拒收不计入** turnErrs——占用有专门的横幅+放回输入框路径（§3.13 占用预检），再叠一条红横幅是重复报警；按文案 `/占用/` 在登记前排除。③ 持久化选 localStorage 而非后端落盘——这是**每个浏览器视角的提醒**（谁看到的错谁背），后端共享状态反而会让 A 设备的失败横幅骚扰 B 设备；且 create/fork 中途失败时新会话 file 可能还没进后端列表，本地登记最稳。④ 横幅只留**最后一条**错误（Map 按 file 覆盖）——历史失败已被正文里的部分输出证明，堆多条只会稀释最新状态。
 
+### 3.x 共同记忆：为什么写指令文件，而不是再做一个 MCP 记忆服务
+
+**背景**：五家 CLI（codex / claude / pi / dsh / hermes）各自只会读自己的全局指令文件，
+彼此的会话格式互不相通；已存在的 `magpie-memory` 是另一套依赖，本能力要求零依赖它。
+
+**方案**：单一事实源 `memory.json` → 渲染成一段**字节级相同**的受控区块
+（`<!-- opensession:memory:begin/end -->`）→ 幂等写进五家各自的
+`AGENTS.md` / `CLAUDE.md` / `~/.hermes/memories/MEMORY.md`。`verify()` 用区块 md5 校验
+五家是否仍然一致。
+
+**库的主体是「对话里分析出的问题结论与踩坑经验」，不是行为规矩**（BOSS 2026-12-09 明确）：
+- `core` 常驻层**当前为空**：称呼、沟通格式、验收纪律、个人目录边界、外部动作确认这类
+  行为规范属于各家自己的用户级记忆，不进共同记忆库。2026-12-09 18:05 BOSS 授权把它们
+  从五家全局指令文件里移除，同时清空 `memory.json` 的 `core`，避免放行同步/定时自愈时复活。
+  `blockText()` 在 core 为空时直接接 GUIDE，不再输出占位句。
+- `entries[]` 只存分析结果，正文**绝不进常驻 prompt**。
+- `import-history` 从两份历史沉淀抽取：① WorkBuddy 工作区日志
+  `<workspace>/.workbuddy/memory/*.md`，按 `##` 章节聚合「🔴 坑 / 根因 / 结论 / 实测」
+  信息行；② 五家 CLI 的分析类会话，用项目自己的 `scanners + parsers` 离线解析，
+  取助手最后一条实质性结论，剥掉证据链接与代码块。
+- 增量记账在 `memory-import.json`（按源文件 mtime），**按正文判重**（不是标题）、
+  重跑幂等；标题清洗 `cleanKey` 必须幂等且抽取端/清洗端共用，否则每次 `--full`
+  都会因 key 漂移重复插条目（2026-12-09 实测踩到并修复，清掉 16 条重复）。
+  领域词表 + 同义桥接（热节流 ↔ 降频）生成 `tags`，供检索加权与主题索引。
+- 本机实测导入 667 条，约 5 秒；连续两次 `--full` 均为「新增 0 / 清理 0」。
+  之后定时任务持续增量沉淀，18:13 为 668 条。
+
+**可信度标注 `confidence`（2026-12-09 BOSS 选 C）**：库里的条目是「某次会话的结论快照」，
+三轮审查（7 批子代理 + codex/claude/pi 盲审）审的都是「该不该留」，**从未逐条验过对错**
+（实测 368 条里 365 条一次对错判定都没做过）。所以显式标三档，而不是默认它们是对的：
+
+| 值 | 含义 | 检索里的标签 |
+|---|---|---|
+| `verified` | 当场用命令/日志/配置/源码验过 | `[已复核]` |
+| `reported` | 会话里有具体证据（命令/报错/版本/数字），但没复核 —— **默认** | `[未复核]` |
+| `unverified` | 正文带「可能/推测/疑似」或缺具体证据，读到必须先验证 | `[推测]` |
+
+- 标签直接拼进 `formatItem` / `titleLine`（每条 ~2–4 tk），**不占常驻区块**；
+  中文自解释，不需要额外图例行。
+- `put()` 默认 `unverified`；`import-history` 用 `confOfText()` 判：有证据 → `reported`，
+  有推测措辞/无证据 → `unverified`；`verified` **只能显式标**，导入永不自动给。
+- `setConfidence(seq|id, level)` / `conf` CLI / `POST /api/memory/confidence` 可标注。
+- 抽样复核（32 条高风险）：成立 2、与实测冲突 4、无法核 25、不可验 1。冲突的 4 条
+  正文前加 `【2026-12-09 复核】…`（原文保留）并降为 `unverified`，另写一条 `verified`
+  条目 #710 记录复核结论，保证检索能命中。
+
+**常驻层**：`core`（可空，当前空）+ 指引 + **一行主题索引**（从全库 `tags`
+按领域权重取 12 词：具体故障主题 ×2.5、工具流程词 ×0.35，硬上限 120 字符，
+确定性排序保证五家一致）。索引让模型知道「都分析过哪些问题」，才会去查。
+因此**条目增删会自动重同步五家**；批量导入用 `{sync:false}` 关掉逐条同步，
+末尾统一 sync 一次，避免 N×5 次写盘。
+
+**取舍（省 token 是主线）**：
+- 清空 core 后常驻 ≈ 267 tk（原 436 tk）且**不随条目数增长**；朴素全量注入
+  本机 668 条时 ≈ 96467 tk，每增 100 条约 +14400 tk/会话。
+- 细节按需取：`search` 关键词召回 top-k、`since` 按 `seenSeq` 水位只给新增，
+  两者都受 `recallBudgetTokens` 裁剪；预算过小时**保证至少返回一条并压缩正文**，
+  否则水位饿死、agent 反复调用也拿不到东西（2026-12-09 实测踩到并修复）。
+- `search --list` / `?mode=list` 只给命中标题（截 34 字 + 2 个 tag）：宽泛词
+  「自检」命中 25 条时，300 tk 正文模式只够 1 条，标题模式能列 10 条，
+  让模型先看清全貌再决定按哪个窄词取正文。
+- 历史大批量导入后用 `align-watermarks` 把五家水位对齐到当前 `seq`：
+  否则 600+ 条存量会被 `since` 当新增逐批灌给模型，反而烧 token；历史靠 `search` 查。
+- 不用 MCP：少一次工具注册与每轮往返，也不与 magpie 的配置耦合。CLI
+  `opensession-memory` 直读同一个文件，服务没起也能用。
+
+**自动化（2026-12-09 A+B）**：`~/.config/systemd/user/opensession-memory-heal.timer`
+**每天 09:00** 触发一次 oneshot service（原为每 10 分钟，BOSS 2026-12-09 判定沉淀太快，
+改为 24 小时；`Persistent=true` 保证关机错过会在下次启动补跑一次）：
+先 `import-history`（增量沉淀新会话结论），
+再 `heal`（校验 → 不一致/缺失则重同步修复，记账到 `memory-heal.json`）。
+`sync` 幂等，一致时一个字节都不写。实测人为污染 pi 区块 + 删除 hermes 区块后，
+一次触发即修复两家，校验恢复全一致。常驻指引里写明 B 约定：
+「分析出结论或踩坑后必须入库（别只留在对话里）」。
+
+**同步冻结（2026-12-09）**：`~/.config/opensession/memory-sync.json` 的
+`frozen` 是唯一真相。`lib/memory/freeze.js` 在开启时拍下五家文件 md5 基线，
+`sync()` / `strip()` / `heal()` 统一拦截写入（仍算出待同步家数供预览），
+于是 put / del / core / import / API / CLI / 页面按钮 / 定时任务全部自动生效，
+不会漏网。冻结期库、页面、增量导入照常运行，只有「写五家」被挡；
+`freeze status` 随时对比基线，用 md5 证明五家确实没被动过。
+解冻只切开关、不自动同步，必须再显式 `sync`。页面冻结时禁用「立即同步 /
+立即自愈 / 移除区块」三个写入按钮。
+
+**边界**：只增删自己的区块，其它内容（含 magpie 区块）一字不动；首次修改前留
+原文件备份；原子替换并保留原权限；`strip` 可完整回滚。区块冲突优先级写明
+「项目指令 > 本区块 > 旧结论 > 用户当前指令最优先」。
+
 ## 4. 数据文件布局
 
 全部在 `~/.config/opensession/`（`OPENSESSION_HOME` 无关，跟随 `$HOME`）：
@@ -209,6 +298,11 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 | `agent-backups/` | Agent 指向前的配置快照 | — |
 | `rooms/<id>.json` | 群聊房间（成员、时间线、会话绑定） | 600（含对话内容） |
 | `board.json` | 全局黑板 KV（`{seq, items[]}`，≤300 条） | 600 |
+| `memory.json` | 共同记忆单一事实源（`{seq, core, entries[], agents{seenSeq}, settings}`） | 600 |
+| `memory-import.json` | 历史分析结论导入的增量记账（源文件 mtime + 上次结果） | 600 |
+| `memory-heal.json` | 定时自愈记账（运行次数 / 累计修复 / 冻结期跳过次数 / 上次前后校验） | 600 |
+| `memory-sync.json` | 同步冻结开关 + 五家文件 md5 基线 + 开关历史（放行前可核查零写入） | 600 |
+| `memory-backups/<tool>.original` | 同步进五家全局指令文件前的原文件快照（只存首次） | 600 |
 | `feishu.json` | 桥凭据与绑定 | 600 |
 | `peer.json` | 本机 peerId / inboundToken / 对端列表 | 600（token 不回传前端列表） |
 | `todos.json` | 待办勾选状态（条目本身每次重扫生成） | — |
