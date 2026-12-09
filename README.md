@@ -738,7 +738,7 @@ zstd -dc f                                     // 143768 B → 718562 B（正确
 |---|---|---|
 | claude | ✅ 完整明文 | `assistant.message.content[]` 里 `{type:"thinking",thinking:"…"}`，无需额外参数 |
 | dsh | ✅ 完整明文 | `{"type":"thinking","text":"…"}` 一行一增量 |
-| codex | ⚠️ 只有一句摘要标题 | 必须加 `-c model_reasoning_summary=detailed`；给的是 `{"item":{type:"reasoning","text":"**Checking server…**"}}`，完整思维链留在服务端。**还不是每轮都有**：一句话能答完的简单提问常常一条都不吐 |
+| codex | ❌ 摘要已停导（2026-12-09 起） | 历史上加 `-c model_reasoning_summary=detailed` 能给一句摘要标题；**现上游各家（codex-for-me / muze / rsu 同步生效）把 reasoning 改成 `"summary":[], "encrypted_content":"gAAAA…"`**——模型仍在推理（`reasoning_output_tokens` 几百），但明文摘要恒空，CLI 参数救不回来。终态兜底发「思考了 N 个推理 token」一句 |
 | pi | ❌ 拿不到 | 有 `thinking_start/end` 事件，但 `thinking` 恒为空串，真内容在 `thinkingSignature.encrypted_content` 里（加密）。代码已接住非空值，换 provider 可能就是明文 |
 
 🔴 **codex 恢复模式从纯文本改成了 `--json`**。原先是纯文本直通、正文逐字流式；
@@ -746,10 +746,23 @@ zstd -dc f                                     // 143768 B → 718562 B（正确
 `codex exec resume --json <id> -` 回带的 thread_id 与原会话一致，可以安全切换。
 代价是正文按 `item.completed` 整段到达、不再逐字出现 —— 别误判成"流式坏了"。
 
+🔴 **2026-12-09 上游变更实录**：`~/.codex/sessions` 全量扫描，12-08 及以前的
+rollout 每条 reasoning 都带非空 `summary`，12-09 10:01 起全部为 0 条——不是
+opensession 回归，VSCode 插件那边同样看不到。排查方法：`grep -c
+'"summary":\[{' rollout文件`。若日后某家恢复导出，无需改代码，think 通道照常直播。
+
+🔴 **等待期占位改为预建呼吸块（2026-12-09，BOSS 实报「思考过程没了」）**：
+摘要停导后，恢复回合全程只剩一行静态「思考中…」，肉眼无法区分「在想但看不到」
+和「功能坏了」。现在 `runEmbedStream()` 对**恢复回合**开场即调
+`ensureThinkBox(bubble, "", "（推理中…）")` 预建带呼吸「进行中」标记的折叠块：
+真收到增量照常覆盖；终态一条增量都没有则 `settleThink()` 摘掉占位块
+（`dataset.placeholder` 识别，不能谎称推理过）。新建/分身**不预建**——那条路径
+占位语义是「创建中」，多半卡在 CLI 启动/落盘而不是模型思考。
+
 前端实现（`public/js/embed.js`）：
 
-- `ensureThinkBox()` **懒建**：只有真收到 think 增量才插 `<details>`，
-  所以 pi 这种拿不到明文的工具不会多出一个空框。
+- `ensureThinkBox()` 默认**懒建**：真收到 think 增量才插 `<details>`，
+  所以 pi 这种拿不到明文的工具不会多出一个空框；恢复回合例外——开场预建占位（见上）。
 - 收到 think 时**不能清空正文气泡**（`ensureThinkBox(bubble, live)` 传 live 进去）。
   实测 codex 会先到 `agent_message` 再到 reasoning，无脑清空会让已显示的正文闪没。
 - `settleThink()` 收尾：一次性转 Markdown（流式期间是纯文本，边打字边解析会闪）、
@@ -1748,6 +1761,10 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
   `target="<em>blank"`，链接与行内代码必须先换成占位符、等强调规则跑完再还原。
 - **嵌套列表的 `<ul>` 必须在父 `<li>` 内部**：直接往闭合标签后追加会生成
   `<ul><li>a</li><ul>…</ul></ul>` 这种非法结构。做法是插入子列表前先去掉父项的 `</li>`。
+- **「思考过程没了」先查上游再查自己**（2026-12-09）：codex 各家供应商同日改成
+  加密推理（`summary:[]` + `encrypted_content`），CLI 参数救不回来。用
+  `grep -c '"summary":\[{' ~/.codex/sessions/<日期>/*.jsonl` 对比新旧 rollout 即可定责。
+  前端处置：恢复回合预建「（推理中…）」呼吸占位块，终态无增量则摘掉，不谎称推理过。
 - **气泡去掉 `pre-wrap` 后连带影响流式消息**：`embed.js` 的 `appendLiveMsg` 原来靠 `pre-wrap`
   保留换行，现在改 Markdown 后要显式加 `.raw`，并且流式结束后一次性 `mdToHtml()` 转换
   （边打字边解析会闪烁）。

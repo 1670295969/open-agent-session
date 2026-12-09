@@ -85,6 +85,12 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **方案**：`state.drafts`（Map，key=归属会话 file / 草稿视图=""）+ localStorage 持久化（drafts 与 queue 各一键，boot 时读回）。三处配合：① `bindEmbedInput` 时把归属键**写死在节点上**（`ta._draftKey`）——openSession 有「loading 骨架帧时 active 仍是旧会话」的两帧时序，按当下 active 现猜会把草稿串进别的会话（实测踩到）；② 重建入口显式 `stashDraft()`，不能只靠 blur（切会话时旧节点被直接替换、不派发 blur）；③ renderChat 尾部 `renderQueue()` 重绘队列条 + 空闲时补 `drainQueue()`（切走期间回合跑完，排着的消息回来即发）。
 - **取舍**：草稿按会话各存一份（切走再回来仍在各输入框，宁多勿漏）；**不删只沉**语义同停用模型——localStorage 是缓冲不是档案，会话被删时 pruneDrafts 连带清其草稿/排队，不留孤儿键。发送路径按 `fromBox` 分叉：队列自动出队带 presetText，**不碰输入框、不动草稿**（旧实现出队写 ta.value 再走发送清理，顺手抹了用户正在写的草稿——实测复现后重构）。
 
+### 3.2.4 等待期思考可见性：预建呼吸占位块（2026-12-09）
+
+- **背景**（BOSS 实报「对话思考中怎么没有提示了」）：思考块旧行为是「收到 think 增量才懒建」；2026-12-09 起 codex 各家供应商（codex-for-me/muze/rsu 同步）把 reasoning 改成加密推理——rollout 里 `"summary":[], "encrypted_content":"gAAAA…"`，`-c model_reasoning_summary=detailed` 也救不回来。恢复回合全程只剩一行静态「思考中…」，肉眼无法区分「在想但看不到」和「功能坏了」。排查定责方法：`grep -c '"summary":\[{' ~/.codex/sessions/<日期>/*.jsonl` 对比新旧。
+- **方案**：`runEmbedStream()` 对恢复回合开场即 `ensureThinkBox(bubble, "", "（推理中…）")` 预建带呼吸「进行中」标记的展开块（复用既有 `.think.live` CSS）；真收到增量照常覆盖；终态 `st.think` 为空则 `settleThink()` 按 `dataset.placeholder` 摘掉占位块。codex adapter 的 token 数兜底（`reasoning_output_tokens` → emitThink）在预建块之后到达，两者天然衔接。
+- **取舍**：① 新建/分身**不预建**——那条路径占位语义是「创建中」（多卡在 CLI 启动/落盘，不是模型思考），预建反而误导；② 终态无增量时**摘掉而非留说明文案**——「模型进行了推理但未导出」只有 token 兜底事件能证实，没有事件就下这句是谎称，宁缺毋滥；③ 不动 adapter 懒建默认值、只在恢复入口显式传 placeholder——pi/dsh/claude 路径行为零变化。
+
 ### 3.3 群聊：串行泵 + resume 成员
 
 - **成员 = 真实 agent 会话**：首次发言 create，`created` 回带 `{id,file}` 绑定进房间文件；之后全部 resume，房间只补投 `seq > lastSeq` 的 gap + 黑板增量。**不重发全量历史**——省 token，且各家 CLI 自己的历史压缩机制继续生效。

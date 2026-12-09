@@ -330,7 +330,7 @@ function appendLiveMsg(role, text, cls) {
    返回可写入的 .tbody 元素。
    live 传当前累计正文：正文先到、思考后到的情况下不能清空气泡，
    否则那一段正文要等下一次 delta 才回来，中间是一片空白。 */
-function ensureThinkBox(bubble, live) {
+function ensureThinkBox(bubble, live, placeholder) {
   const wrap = bubble && bubble.parentElement;
   if (!wrap) return null;
   let box = wrap.querySelector("details.think");
@@ -341,12 +341,14 @@ function ensureThinkBox(bubble, live) {
   // 历史会话里是折叠的，两者行为不同是有意的。
   box.open = true;
   box.innerHTML = '<summary>💭 思考过程 <span class="tmeta"></span></summary>' +
-    '<div class="tbody raw"></div>';
+    '<div class="tbody raw">' + (placeholder || "") + "</div>";
+  if (placeholder) box.dataset.placeholder = "1";
   wrap.insertBefore(box, bubble);
   // 用户手动点过就尊重他的选择，收尾时不再自动折叠
   box.addEventListener("click", () => { box.dataset.touched = "1"; }, { once: true });
   // 「思考中…」占位让位给真正的思考内容，避免两句叠在一起；已有正文就别动。
-  if (!live) bubble.textContent = "";
+  // 预建（placeholder）时不清——等待提示由「思考中…」+呼吸块共同承担。
+  if (!live && !placeholder) bubble.textContent = "";
   return box.querySelector(".tbody");
 }
 
@@ -434,6 +436,11 @@ function settleThink(bubble, think) {
     else { tb.className = "tbody"; tb.innerHTML = mdToHtml(think); }
   }
   if (meta) meta.textContent = think ? thinkSize(think.length) : "";
+  // 预建的占位块（runEmbedStream 开场插的呼吸框）：整轮没收到任何思考增量
+  // 就摘掉它——不能谎称「模型进行了推理」。真实推理时 codex adapter 会发
+  // token 数 think 事件（st.think 非空），走上面正常路径，与此分支互斥。
+  // 撤掉后界面回到旧行为：没有思考内容就不留空折叠框。
+  if (!think && box.dataset.placeholder) { box.remove(); return; }
   // 用户手动展开/收起过就不动它
   if (!box.dataset.touched) box.open = false;
 }
@@ -599,6 +606,16 @@ async function driveEmbedStream(firstUrl, firstInit, st, bubble, onCreated) {
 async function runEmbedStream(body, bubble, onCreated, opts) {
   const st = { live: "", think: "", created: null, errs: [], runId: "", seq: 0 };
   state.curRunId = "";
+  // 等待期预建呼吸思考块（2026-12-09，BOSS 实报「思考过程没了」）：
+  // 旧行为是「收到 think 增量才建块」，而上游 2026-12 起 codex 各家改加密
+  // 推理、不再导出摘要文字——恢复回合全程只有「思考中…」一行，肉眼无法
+  // 区分「在想但看不到」和「思考功能坏了」。现在恢复回合开场就挂一个带
+  // 呼吸「进行中」标记的折叠块；真收到增量照常覆盖；终态一条增量都没有
+  // 则由 settleThink 摘掉（不能谎称推理过）。新建/分身不预建——那条路径
+  // 占位语义是「创建中」（多半卡在 CLI 启动/落盘，不是模型在思考）。
+  if (bubble && bubble.isConnected && !body.create && !body.fork) {
+    ensureThinkBox(bubble, "", "（推理中…）");
+  }
   const rec = opts ? beginLiveCard(st, opts.owner, opts.bubbles || [bubble]) : null;
   const wrapCreated = rec ? (c) => {
     // 新建回合拿到真实 file 后，把草稿卡改挂到该会话上：
