@@ -21,6 +21,8 @@ const HELP = `opensession-memory — OpenSession 共同记忆（五家同源，�
   core [--show | "文本"]             查看 / 设置常驻核心记忆（设置后自动同步五家）
   put "标题：内容" [--author 工具名] [--tags a,b]
                                     记一条结论进共享库（不进常驻 prompt）
+  put --key 标题 "症状：…｜原因：…｜解法：…" [--author 工具名]
+                                    推荐形态；只有按「症状｜原因｜解法」写，以后才能按报错搜到
   search "关键词" [--budget 600] [--limit 3] [--list] [--json]
   grep "词1 词2" [--list] [--budget N] [--limit N] [--json]
                                     字面兜底：任一命中即列出（不打分排序），用于确认库里有没有
@@ -121,16 +123,29 @@ async function main() {
 
   if (cmd === "put") {
     const raw = pos.join(" ").trim();
-    if (!raw) return die('用法: put "标题：内容" [--author 工具名]');
-    let key = "", text = raw;
-    const m = raw.match(/^([^\n：:]{1,40})[：:]\s*([\s\S]+)$/);
-    if (m) { key = m[1].trim(); text = m[2].trim(); }
-    const { item, dup } = M.put({ key, text, author: opt.author, tags: opt.tags,
+    if (!raw) return die('用法: put "标题：内容" 或 put --key 标题 "症状：…｜原因：…｜解法：…" [--author 工具名]');
+    // 「症状｜原因｜解法」形态的正文以段名开头，不能把「症状」当成标题；
+    // 显式 --key 优先，其次才从「标题：内容」里切。
+    const SEG = /^(症状|现象|报错|错误|原因|根因|解法|做法|解决|结论|背景|影响|证据|方案)$/;
+    let key = opt.key ? String(opt.key).trim() : "";
+    let text = raw;
+    if (!key) {
+      const m = raw.match(/^([^\n：:]{1,40})[：:]\s*([\s\S]+)$/);
+      if (m && !SEG.test(m[1].trim())) { key = m[1].trim(); text = m[2].trim(); }
+    }
+    const { item, dup, warnings } = M.put({ key, text, author: opt.author, tags: opt.tags,
       confidence: opt.confidence });
     if (!item) return die("内容不能为空");
-    if (isJson(opt)) return out(JSON.stringify({ item, dup }, null, 2));
-    return out(dup ? `已存在，未重复写入：#${item.seq} ${item.key || "(无标题)"}`
+    if (isJson(opt)) return out(JSON.stringify({ item, dup, warnings }, null, 2));
+    out(dup ? `已存在，未重复写入：#${item.seq} ${item.key || "(无标题)"}`
       : `已入库：#${item.seq} ${item.key || "(无标题)"}  [${item.author}]\n五家按需检索同一份库；常驻区块无需改动。`);
+    // 形态提示：存量不追改，但新条目最好能按「症状」被搜到（BOSS 2026-12-09）
+    if (!dup && warnings && warnings.length) {
+      out("");
+      out("入库形态建议（按「症状｜原因｜解法」写，以后才能按报错搜到）：");
+      for (const w of warnings) out("  · " + w);
+    }
+    return;
   }
 
   if (cmd === "search") {
