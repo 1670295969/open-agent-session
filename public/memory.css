@@ -24,6 +24,8 @@ h1 { font-size: 25px; margin: 0 0 4px; color: #fff; letter-spacing: .3px; }
 }
 .banner.ok { border-color: rgba(98,196,138,.5); color: var(--ok); }
 .banner.bad { border-color: rgba(224,85,97,.55); color: var(--danger); }
+/* 形态建议用警告色：入库成功但有提醒，不能当失败看 */
+.banner.warn { border-color: rgba(226,176,80,.55); color: #e2b050; }
 
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 16px; }
 .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px; }

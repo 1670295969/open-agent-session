@@ -251,7 +251,11 @@ $("btn-put").addEventListener("click", async () => {
       author: $("new-author").value.trim() || "user",
     });
     $("new-key").value = ""; $("new-text").value = "";
-    await load(); banner(d.dup ? "内容已存在，未重复写入。" : "已入库 #" + d.item.seq + "，五家按需检索同一份库。", "ok");
+    await load();
+    const w = d.warnings || [];
+    if (d.dup) banner("内容已存在，未重复写入。", "ok");
+    else if (w.length) banner(`已入库 #${d.item.seq}，但形态不全：${w[0]}${w.length > 1 ? `（共 ${w.length} 项）` : ""} · 按「症状｜原因｜解法」写，以后才能按报错搜到`, "warn");
+    else banner("已入库 #" + d.item.seq + "，五家按需检索同一份库。", "ok");
   } catch (e) { banner("入库失败：" + e.message, "bad"); }
 });
 

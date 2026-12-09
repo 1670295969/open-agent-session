@@ -250,6 +250,7 @@ async function main() {
     if (isJson(opt)) return out(JSON.stringify(r, null, 2));
     out(`${r.dryRun ? "[预演] " : ""}日志扫描 ${r.scannedLogs} 份 / 会话扫描 ${r.scannedSessions} 条 / 候选 ${r.candidates} 条`);
     out(`新增 ${r.added} 条 · 已存在 ${r.already} 条 · 清理误入 ${r.pruned} 条 · 重算标签 ${r.retagged} 条 · 清洗标题 ${r.renamed || 0} 条 · 库内共 ${r.entries} 条`);
+    if (r.lintWarn) out(`形态提示：新增里 ${r.lintWarn} 条不是「症状｜原因｜解法」三段式（导入的是历史会话/日志原文，按既定口径不追改；今后自动沉淀走同样口径）`);
     if (!r.dryRun) out(M.freezeMod.isFrozen()
       ? "同步已冻结：库已更新，五家全局指令文件未改动。"
       : "已自动重同步五家（常驻主题索引已更新）");
