@@ -9,6 +9,11 @@ async function openSession(s) {
   if (isPhone()) applyMobileView(true);
   state.loading = true;
   renderChat();
+  // 占用预检（2026-12-09）：与消息拉取并行查「会话是否被外部 agent 占着」，
+  // 占用 → 输入栏上方横幅 + 锁发送，免得用户打完一整段才被后端拒。
+  // 异步不阻塞渲染；探测回包晚于 renderChat 也没关系（applyOccLock 幂等，
+  // bindEmbedInput 重建输入栏时会再套一次）。见 embed.js probeOccupancy。
+  if (typeof probeOccupancy === "function") probeOccupancy(s);
   const url = "/api/session?file=" + encodeURIComponent(s.file) + "&tool=" + s.tool;
   let msgs;
   try { msgs = await (await fetch(url)).json(); }

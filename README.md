@@ -23,7 +23,7 @@
 | 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播；早期 created 秒级切页 + 切走现场挂回 + 输入草稿/排队跨切换与刷新保留 | `lib/embed/`（含 `runs.js`） |
 | 终端恢复 / 新建 | 拉起系统终端执行各家 resume / new 命令 | `lib/terminal*.js` |
 | 会话移交 | 把任意会话压缩成自包含交接简报，跨工具续接 | `lib/handoff.js` |
-| 占用检测 + 分身 | resume 前查同类进程是否持有会话文件或写锁（codex 认 thread-writer-locks）；被占时引导 fork 分身继续 | `lib/occupancy.js` |
+| 占用检测 + 分身 | resume 前查同类进程是否持有会话文件或写锁（codex 认 thread-writer-locks）；**打开会话即预检**，被占时输入栏上锁+横幅引导接管/fork 分身（发了也看不到 → 提前告知） | `lib/occupancy.js`、`public/js/embed.js` |
 | 关闭接管 | 会话关闭时一键「在其他 Agent / 群组里恢复」 | `lib/api/run.js`、`public/js/embed.js` |
 | 未关闭会话统计 | ps/lsof/cwd 三路反扫「页面外还开着」的 agent 进程（含插件后台服务锁），逐条关闭防暴涨 | `lib/occupancy.js`、`public/js/opened.js` |
 | 指挥看板 | 多会话卡片一屏指挥：运行状态 / 最近动作 / git / tokens 四层密度 | `lib/api/cockpit.js`、`public/js/cockpit.js` |
@@ -446,7 +446,7 @@ opensession/
         ├── del.js               删除：确认弹窗、多选批量、回收站交互
         ├── chat.js              右侧正文：Markdown 消息渲染（全文不分页）、顶部操作
         ├── peek.js              文件预览弹窗：文本 / 图片 / 目录、行号定位、编辑器打开
-        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、早期 created 自动切页、liveCards 切走现场挂回、drafts 草稿保留、关闭接管弹窗
+        ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、早期 created 自动切页、liveCards 切走现场挂回、drafts 草稿保留、占用预检横幅+锁发送、关闭接管弹窗
         ├── outline.js           提问导航（大纲）：只列用户提问，点击/Alt+↑↓ 跳转
         ├── newmodal.js          新建会话弹窗（终端 / 页面内两条路径）
         ├── dirpicker.js         工作目录选择器（/api/browse 列子目录）
@@ -1480,6 +1480,17 @@ resume 之前先确认没有**同类 agent 进程**还持有这个会话文件�
 - Windows 无可用 lsof 等价物 → 返回空表示「无法检测」，静默放行——误报阻塞比漏报更糟。
 - 被占用时引导 **fork 分身**：从当前文件分叉一份新会话继续，原会话不受影响。占用者是 app-server 守护时提示单独说明：杀守护可释放锁，但 VSCode 插件会自动重启它（重启后不再锁本会话），根治要在 VSCode 里关掉对应会话标签。
 
+### 打开即预检 + 输入栏上锁（2026-12-09，BOSS 实报「被占用的会话还能白打字」）
+
+旧痛点：占用检测只在后端 `runAgentTurn` 起跑时做一次，用户对着被占的会话打完一整段话按下发送才被拒——**半截字白打**。现在把检测前移到前端「打开会话」这一刻：
+
+- `openSession` 与消息拉取**并行**调 `probeOccupancy()`（`GET /api/session/holders`，lsof 轻查询，与后端 occupancyNotice 同源判据）。
+- 占用成立 → 输入栏上方常驻琥珀横幅 `#occhint`（列占用者 pid/cmd + `⚡ 接管`/`🍴 分身继续`/`↻ 重检` 三按钮），同时 `applyOccLock()` 锁住发送键（`disabled` + `body.occ-locked` 置灰）。**输入框不锁**——草稿照常能写，占用解除后半截话直接能发。
+- `sendEmbed` 入口再拦一道（竞态兜底：探测与点击之间才启动的占用者），命中占用**不清空输入框、不删草稿**，toast 引导 + 复探刷新横幅。`drainQueue` 占用期不出队（否则消息已 splice 出队又被拒 = 丢话）。
+- 自愈：占用中每 15s 复探一次（`_occTimer`），对面一关进程横幅自动消失、发送恢复；空闲时不轮询。`_occSeq` 序号防切会话后旧探测回包把横幅贴错会话。
+- 接管成功（`resumeTakeover`）先本地 `state.occ=null` + `_occSeq++` 立即解锁，不等探测回包。
+- `/api/session/holders` 新增 `daemon` 字段（`holdersDaemon()` 抽自 occupancyNotice 同判据），横幅据此对 VSCode 插件场景追加「接管会先结束该服务、重启后不再锁本会话」说明。
+
 ## 关闭原会话一键接管（2026-12-08）
 
 页面内会话点「关闭」时弹窗给三条路：直接关闭 / 在其他 Agent 里恢复（自动带移交简报，见 `lib/handoff.js`）/ 加进群组继续。跨 agent 续接靠的是**自包含简报**——目标 agent 不需要能读源会话文件，纯文本粘贴即可继续（单轮正文截 900 字、默认取最近 12 轮、涉及文件最多列 30 个）。
@@ -1602,7 +1613,7 @@ T3 Code 的线程有 Settled / Working / Pinned / Snooze 四态；opensession「
 | POST | `/gw/v1/chat/completions`<br>`/gw/v1/responses`<br>`/gw/v1/messages` | 网关转发入口（未启用时 503） |
 | GET | `/api/browse?path=` | 列子目录（目录选择器用，`lib/cwd.js browseDir`，规则与新建会话一致） |
 | GET | `/api/handoff?file=&tool=&turns=` | 会话移交简报（自包含纯文本，跨工具续接用） |
-| GET | `/api/session/holders?file=&tool=` | resume 前占用检测（lsof 查会话文件+codex 写锁，返回持有进程；无法检测的平台返回空） |
+| GET | `/api/session/holders?file=&tool=` | resume 前占用检测（lsof 查会话文件+codex 写锁，返回持有进程 + `daemon` 标记；无法检测的平台返回空）；前端打开会话即调它做输入栏预检 |
 | GET | `/api/session/opened` | 未关闭会话清单（ps/lsof/cwd 三路反扫 + 页面内回合合并，每行 `{tool,pid,file?,how}`，短 TTL 缓存） |
 | POST | `/api/session/kill-pid` | 按 pid 直杀识别不到会话的进程（前端须二次确认） |
 | POST | `/api/session/close` | 页面内会话关闭钩子（前端据此弹「接管 / 群组恢复」引导） |
@@ -1761,6 +1772,7 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
   这类用户目录里，不补 PATH 会导致页面内恢复报「未找到命令」、`pi --list-models` 返回空。
   `bin/opensession-service` 已把常见用户 bin 追加到 PATH 末尾（不覆盖系统路径优先级）。
 - **pi --session**：cwd 必须与会话原目录一致，否则只打印提示不执行。
+- **占用拦截不能清输入框**：`sendEmbed` 在占用竞态下拒消息时，若沿用正常发送路径的「清空 textarea + 删草稿」，用户半截话直接蒸发。必须保留文本、写回 drafts，并 toast「已放回输入框」。同理 `drainQueue` 自动出队要先查占用再 splice——先出队再被拒等于丢话。
 - **前端不再内嵌在 Node 模板字符串里**：拆分后 HTML/CSS/JS 是独立文件，不存在模板转义问题。
 - **列表按钮不要用内联 `onclick` 拼路径**：会话路径含中文、括号、单引号时会打断属性。
   `delbtn` 改成 DOM API + `addEventListener` 绑定（实测 `SP_TEST_(3).jsonl` 这类括号路径能正常删）。

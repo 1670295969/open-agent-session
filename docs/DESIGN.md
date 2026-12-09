@@ -138,6 +138,10 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - 移交简报是自包含纯文本（最近 12 轮 × 900 字 + 文件清单），跨工具续接不依赖对方能读源文件。
 - **codex 的互斥单位是锁文件不是 rollout**（`lib/occupancy.js` `codexLockFile()`）。背景：页内会话明明关了，Codex TUI 仍提示 "This conversation is open in another app"——真正持锁的是 VSCode Codex 插件的后台服务 `codex app-server --managed-daemon`，它对每个在 IDE 里开过的会话持有 `~/.codex/thread-writer-locks/<uuid>.lock`（flock），而 rollout 文件句柄可能同时开着也可能不开，只 lsof rollout 必然漏判。方案：rollout 文件名尾段 uuid 直接映射锁路径，`fileHolders()` 同时探测 `[rollout, lock]` 两个目标；「未关闭会话」扫描在会话目录之外追加 `thread-writer-locks/` 根，daemon 进程按锁逐把展开成行并入更高置信行（`lockedByDaemon` 标记 + pids 归并）。取舍：接管 daemon 行走 `kill-pid` 直杀守护（一次释放它全部锁）而不是 `close`——close 语义是「停页面内回合」，会连带误停正在跑的 embed run，而插件杀了会自动重启并重新拿锁，所以面板文案同时给出根治路径（去 VSCode 关对应会话标签）。
 - **lsof 探测的两个实测坑**：① `lsof -- <dir>` 不递归目录（4.95 实测空输出），递归必须 `+D <dir>`（~0.9s/次，可接受）；② 多个 `+D` 时只要任一目录无打开文件，lsof 整体退出码 1、`execFileSync` 抛错——但其它目录的命中全在 `e.stdout` 里，必须 `status===1` 时捡回 stdout 继续 parse，否则常态下（总有空目录）整段信号静默丢失。
+- **占用前移到「打开即预检」+ 输入栏上锁（2026-12-09）**：
+  - **背景**：占用检测原本只在后端 `runAgentTurn` 起跑时做一次（`occupancyNotice` → `quickFail`）。用户对着被占的会话打完一整段话、按下发送，才被一句报错拒掉——半截字白打，且没有任何提前告知。BOSS 实报「被占用的会话还能输入，输入了也没用」。
+  - **方案**：检测信号源不变（`GET /api/session/holders`，与后端同源判据），消费点前移到前端 `openSession`——与消息拉取并行发起 `probeOccupancy()`，不阻塞渲染。占用成立时 `applyOccLock()` 做三件事：输入栏上方常驻 `#occhint` 横幅（占用者 pid/cmd + 接管/分身/重检三入口）、发送键 `disabled`、`body.occ-locked` 置灰。**输入框不锁**——草稿照常写，锁的只是「发出去」这个无效动作。自愈：占用中 15s 复探一次（`_occTimer`），空闲不轮询；`_occSeq` 序号丢弃切会话后在途的旧探测回包，防横幅贴错会话。`sendEmbed`/`drainQueue` 各留一道竞态兜底（探测与点击之间才启动的占用者），命中占用时**保留输入框文本 + 写回 drafts**，不清空。`/api/session/holders` 补 `daemon` 字段（抽自 occupancyNotice 同判据），横幅据此对 VSCode 插件场景说明「接管会先结束该服务、重启后不再锁本会话」。
+  - **取舍**：① 锁发送而不锁输入——锁输入等于把草稿也禁了，用户没法提前写好，体验更差；发送是唯一真正无效的动作，只禁它。② 前端预检 + 后端仍保留 `occupancyNotice`——预检是尽力而为的 UX 层（lsof 有毫秒级竞态窗口），后端那道是最终真相闸，不能因为前端拦了就把后端拆掉。③ 15s 轮询而非 WebSocket 推送——占用释放是低频事件，短轮询足够自愈，起推送通道违背零依赖单进程纪律。④ 横幅独立于嵌入开关常显——即使没点开输入栏（`embedOpen=false`），用户也该在进会话第一眼就看到「这个会话现在动不了」，接管/分身入口不该藏在要展开输入栏之后。
 
 ### 3.8a codex 直连下的跨供应商点名（`native/<provider>/<model>`）
 

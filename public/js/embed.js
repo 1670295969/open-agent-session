@@ -4,6 +4,62 @@
 // hermes 会话是只读存储，不支持页面内恢复
 function isEmbeddable(s) { return !!s && s.tool !== "hermes"; }
 
+/* ---- 占用预检（2026-12-09，BOSS 实报「被占用的会话还能打字发消息」）----
+   旧行为：用户对着被外部进程占用的会话打完一整段话按下发送，才被后端
+   预检拒掉——消息白打、还没地方提前知道。现在打开会话就后台查一次占用
+   （lsof 轻查询，与后端 runAgentTurn 的 occupancyNotice 同源判据），
+   占用成立 → 输入栏上方常驻横幅（列占用者 + 接管/分身/重检按钮）+ 锁发送。
+   输入框本身不锁：草稿照常能写，占用解除（对面关了进程）横幅自动消失，
+   半截话直接能发。占用期间每 15s 复探一次做自愈；不占用时只查一次。 */
+state.occ = null;        // { file, holders, daemon, unknown } —— 只对应当前 active
+let _occSeq = 0;         // 探测序号：切会话后丢弃在途的旧响应
+let _occTimer = null;    // 占用中的复探定时器
+
+function occInfo() {
+  const o = state.occ;
+  if (!o || !state.active || o.file !== state.active.file) return null;
+  return o.holders && o.holders.length ? o : null;
+}
+
+// 把占用状态写进 DOM：横幅 + 发送按钮锁 + 输入框 placeholder。
+// renderChat 重建、setEmbedBusy 复位、探测返回后都要调（幂等）。
+function applyOccLock() {
+  const occ = occInfo();
+  const wrap = document.getElementById("occhintwrap");
+  if (wrap) wrap.innerHTML = occBannerHtml();
+  const ta = document.getElementById("embed-input");
+  const btn = document.getElementById("embed-send");
+  if (ta) ta.placeholder = occ
+    ? "此会话正被外部进程占用，发消息不会写入（可先写好草稿，接管后即可发送）…"
+    : (state.embedBusy ? "输入内容将排队，本轮跑完自动发送…" : "继续此会话…");
+  if (btn) {
+    // busy 优先（排队发送合法）；占用时才硬锁
+    btn.disabled = !!occ && !state.embedBusy;
+    btn.title = occ ? "会话被外部进程占用，发消息无效——先点上方「⚡ 接管」或「🍴 分身继续」" : "";
+  }
+  document.body.classList.toggle("occ-locked", !!occ);
+}
+
+async function probeOccupancy(s) {
+  s = s || state.active;
+  if (!s || !isEmbeddable(s)) return;
+  // 外部占用与「本页回合在跑」互斥的场景不用查：dsh 没有 file 也查不了
+  if (!s.file) return;
+  const seq = ++_occSeq;
+  let h;
+  try {
+    h = await (await fetch("/api/session/holders?file=" + encodeURIComponent(s.file || "") +
+      "&tool=" + encodeURIComponent(s.tool) + "&id=" + encodeURIComponent(s.id || ""))).json();
+  } catch { return; }
+  if (seq !== _occSeq || !state.active || state.active.file !== s.file) return; // 已切走
+  state.occ = { file: s.file, holders: h.holders || [], daemon: !!h.daemon, unknown: !!h.unknown };
+  applyOccLock();
+  clearTimeout(_occTimer);
+  // 占用中：15s 后自动复探（对面一关进程，这边横幅自己消失）。
+  // 空闲时不轮询——切会话、发消息失败、手动重检都会再查。
+  if (occInfo()) _occTimer = setTimeout(() => probeOccupancy(state.active), 15000);
+}
+
 /* 分身继续（fork）：从当前进度复制一个新会话再聊，原会话不动。
    三家 CLI 都有原生 fork（实测 2026-12-07）：
      claude --resume <id> --fork-session
@@ -16,8 +72,31 @@ function canFork(s) {
   return s.tool === "pi" ? !!s.file : !!s.id;
 }
 
+/* 输入栏上方的占用横幅（独立于嵌入开关常显）：
+   会话被外部 agent 进程占着时，页面内发消息「发了也看不到」（对方独占写锁，
+   后端预检直接拒）。旧行为是等用户打完字按下发送才报错——白打半天字。
+   现在打开会话就后台预检（见 probeOccupancy），占用成立时横幅说明占用者
+   并给「接管 / 分身 / 重检」入口，同时锁住发送按钮（输入框仍可打字存草稿）。 */
+function occBannerHtml() {
+  const o = occInfo();
+  if (!o) return "";
+  const who = o.holders.map((x) => x.cmd + "（pid " + x.pid + "）").join("、");
+  const daemonNote = o.daemon
+    ? "占用者是 VSCode 里的 Codex 插件服务：接管会先结束它（VSCode 会自动重启该服务，但重启后不再锁本会话）。"
+    : "";
+  return '<div id="occhint"><span class="occhint-text">🔒 正被 <b>' + esc(who) +
+    '</b> 占用 —— 现在发消息不会写入会话（发了也看不到）。' + esc(daemonNote) +
+    '</span><span class="occhint-btns">' +
+    '<button class="primary" onclick="resumeTakeover()" title="结束占用进程并在本页接着聊">⚡ 接管</button>' +
+    (state.active && canFork(state.active)
+      ? '<button onclick="forkInPage()" title="从当前进度分叉新会话，原会话不动，两边互不影响">🍴 分身继续</button>' : "") +
+    '<button onclick="probeOccupancy(state.active)" title="那边手动关掉后点此重新检测">↻ 重检</button>' +
+    '</span></div>';
+}
+
 function inputBarHtml(embedOn) {
-  return '<div id="inputbar" class="' + (embedOn ? "show" : "") + '">' +
+  return '<div id="occhintwrap">' + occBannerHtml() + '</div>' +
+    '<div id="inputbar" class="' + (embedOn ? "show" : "") + '">' +
     '<textarea id="embed-input" placeholder="继续此会话…" ' +
       'title="Enter 发送，Shift+Enter 换行"></textarea>' +
     '<div class="selcol col-model"><label>模型</label>' +
@@ -251,6 +330,8 @@ function bindEmbedInput() {
       sendEmbed(); // busy 时自动转为入队（见 sendEmbed）
     }
   };
+  // 输入栏是新节点：占用锁（禁用发送/placeholder/横幅）必须重新套用
+  applyOccLock();
 }
 
 // 草稿归属键：打开的会话用 file，未打开会话（新建草稿/移交等过渡视图）用 ""。
@@ -774,6 +855,8 @@ function setEmbedBusy(busy) {
   if (sb) sb.style.display = (busy || state.curRunId) ? "" : "none";
   if (!busy) { if (ta) ta.focus(); drainQueue(); }
   renderQueue();
+  // busy 文案会让位给占用文案（占用优先：这时候排队也没意义）
+  applyOccLock();
 }
 
 /* ---- 消息队列：busy 时点发送 = 入队；空闲时自动依次出队 ----
@@ -806,6 +889,10 @@ function drainQueue() {
   // 只发属于当前会话的排队消息；切了会话就留在队列里等切回去
   const hit = q.findIndex((m) => state.active && m.owner === state.active.file);
   if (hit < 0 || state.embedBusy || state.creating) return;
+  // 占用中不出队：消息留在队列里，等接管成功 / 横幅消失后 setEmbedBusy(false)
+  // 或下一次 drain 再发。直接走 sendEmbed 的话它会拦下并 return，而消息已经
+  // splice 出队 —— 等于自动出队顺手把话弄丢（与下方「不写输入框」同教训）。
+  if (occInfo()) return;
   const [m] = q.splice(hit, 1);
   renderQueue();
   persistDrafts();
@@ -833,6 +920,14 @@ async function sendEmbed(presetText) {
   // 看起来就是「输入消息报错」。现在明确告诉他为什么没发出去。
   if (!state.active) {
     toast("当前没有打开的会话，先点左侧列表选一个，或等新建跑完");
+    return;
+  }
+  // 占用锁检查（2026-12-09）：外部进程持锁时发消息后端必拒（发了也看不到），
+  // 这里在**发送入口**再拦一道——横幅是提前告知，这是竞态兜底（探测与点击
+  // 之间对面才启动的进程）。顺手复探：可能横幅是旧的，对面其实已经放了锁。
+  if (occInfo()) {
+    toast("此会话正被外部进程占用，消息不会写入 —— 点输入栏上方「⚡ 接管」或「🍴 分身继续」");
+    probeOccupancy(state.active);
     return;
   }
   // 运行中 → 入队而不是丢弃（队列在当前轮结束后自动发送）
@@ -866,6 +961,19 @@ async function sendEmbed(presetText) {
       { owner: owner.file, bubbles: [userBubble, bubble] });
     live = r.live;
     think = r.think || "";
+    // 后端把消息拒了且是占用文案（竞态：预检后才出现的占用者）→ 刷新横幅，
+    // 并把这半截话还给用户：文本刚从输入框清掉、草稿也删了，占用拒收不该
+    // 等于把人写的字弄丢。只在用户还停在该会话且没另写新草稿时还。
+    if (r.errs && r.errs.length && /占用/.test(r.errs.join(""))) {
+      probeOccupancy(owner);
+      if (state.active && state.active.file === owner.file) {
+        const tb = document.getElementById("embed-input");
+        if (tb && !tb.value.trim()) tb.value = text;
+        state.drafts.set(owner.file, text);
+        persistDrafts();
+        toast("消息未发出（会话被占用），已放回输入框");
+      }
+    }
   } catch (e) {
     if (!bubble || bubble.isConnected) appendLiveMsg("assistant", "⚠ 请求失败: " + e, "errmsg");
   }
@@ -949,8 +1057,12 @@ async function resumeTakeover() {
     } catch (e) { return toast("停止失败: " + (e.message || e)); }
   }
 
-  // 清场完成 → 重扫列表（那边进程退出前可能又写了消息，active 要用最新元数据），
+  // 清场完成 → 先本地解除占用锁（横幅/发送禁用立即消失，不等探测回包），
+  // 重扫列表（那边进程退出前可能又写了消息，active 要用最新元数据），
   // 再按 file 找回会话打开；找不到（罕见：被别的接管改了名）退回用原对象。
+  state.occ = null;
+  _occSeq++; // 作废接管前发出的在途探测，防止旧结果把横幅又贴回来
+  clearTimeout(_occTimer);
   toast(closeNote || "没有被占用，直接接管");
   try {
     state.sessions = await (await fetch("/api/sessions?force=1")).json();
