@@ -11,7 +11,7 @@ const gw = {
 
 function gwOpen() {
   document.documentElement.classList.add("gw-open");
-  document.documentElement.classList.remove("tools-open");
+  document.documentElement.classList.remove("tools-open", "cmd-open");
   gwLoad();
 }
 

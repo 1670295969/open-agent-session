@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="/gateway.css">
 <link rel="stylesheet" href="/tools.css">
 <link rel="stylesheet" href="/room.css">
+<link rel="stylesheet" href="/cockpit.css">
 <script>
 // 注册 service worker，让 Chrome 认为本页可安装成独立 Web App。
 // 注册失败不影响功能（页面本来就不依赖 SW），静默忽略即可。
@@ -37,11 +38,14 @@ if ("serviceWorker" in navigator) {
           <div id="mainmenu" role="menu">
           <button onclick="mainMenuAct('refresh')">↻ 刷新会话列表</button>
           <button onclick="mainMenuAct('rooms')">👥 群聊（多 Agent 会话室）</button>
+          <button onclick="mainMenuAct('cockpit')">🎛 指挥看板（多会话指挥）</button>
+          <button onclick="mainMenuAct('opened')">🔓 未关闭会话<span id="opened-badge" class="cnt" style="display:none"></span></button>
           <button onclick="mainMenuAct('gateway')">🔀 网关（供应商 / 模型寻址）</button>
             <div class="mm-sep"></div>
             <button onclick="mainMenuAct('todos')">🧰 增强面板 · 待办</button>
             <button onclick="mainMenuAct('usage')">📊 增强面板 · Token 用量</button>
             <button onclick="mainMenuAct('worktree')">🌳 增强面板 · Worktree</button>
+            <button onclick="mainMenuAct('providers')">⚙️ 增强面板 · Provider 配置</button>
             <div class="mm-sep"></div>
             <button data-side onclick="mainMenuAct('side')">« 隐藏左侧列表（Ctrl+B）</button>
           </div>
@@ -81,6 +85,10 @@ if ("serviceWorker" in navigator) {
       <span class="tchip time" data-d="1">今天</span>
       <span class="tchip time" data-d="7">7天</span>
       <span class="tchip time" data-d="30">30天</span></span>
+      <span class="tgroup"><span class="tsep"></span>
+      <span class="tchip view on" data-v="active" title="隐藏已归档（含小睡中）的会话">活跃</span>
+      <span class="tchip view" data-v="pinned" title="只看置顶会话">📌 置顶</span>
+      <span class="tchip view" data-v="archived" title="只看已归档/小睡中的会话">🌙 归档<b></b></span></span>
     </div>
   </div><!-- /#filters -->
   <div id="selbar"></div>
@@ -126,6 +134,25 @@ if ("serviceWorker" in navigator) {
   <div id="roombar"></div>
   <div id="roombody"></div>
   <div id="roominput"></div>
+</div>
+
+<!-- 指挥看板（借鉴 All Agents in One 的多会话指挥范式）：同级整屏覆盖 -->
+<div id="cmdview">
+  <div id="cmdbar">
+    <h2>🎛 指挥看板</h2>
+    <div id="cmdscope" class="cmdscope">
+      <button data-h="6" onclick="cmdScope(6)">6h</button>
+      <button data-h="24" class="on" onclick="cmdScope(24)">24h</button>
+      <button data-h="72" onclick="cmdScope(72)">3d</button>
+    </div>
+    <span id="cmdsum" class="cmdsum"></span>
+    <span class="grow"></span>
+    <span class="cmdbtns">
+      <button class="iconbtn" onclick="cmdLoad()" title="立即刷新">↻</button>
+      <button class="iconbtn" onclick="cmdClose()" title="关闭（Esc）">✕</button>
+    </span>
+  </div>
+  <div id="cmdgrid"></div>
 </div>
 
 <!-- 建群弹窗：挂 body，独立于 roomview 重绘 -->
@@ -185,6 +212,8 @@ if ("serviceWorker" in navigator) {
 <div id="handoffmodal" onclick="if(event.target===this)closeHandoff()"></div>
 <div id="wtdrawer" onclick="if(event.target===this)wtCloseDiff()"></div>
 <div id="fanmodal" onclick="if(event.target===this)fanClose()"></div>
+<!-- 未关闭会话面板：动态 fill，壳只占位（仿 #fanmodal） -->
+<div id="openedmodal" onclick="if(event.target===this)closeOpened()"></div>
 
 <div id="modal" onclick="if(event.target===this)this.classList.remove('show')">
   <div class="box">
@@ -258,6 +287,7 @@ if ("serviceWorker" in navigator) {
 <script src="/js/state.js"></script>
 <script src="/js/md.js"></script>
 <script src="/js/list.js"></script>
+<script src="/js/threads.js"></script>
 <script src="/js/search.js"></script>
 <script src="/js/del.js"></script>
 <script src="/js/chat.js"></script>
@@ -270,7 +300,10 @@ if ("serviceWorker" in navigator) {
 <script src="/js/gateway.js"></script>
 <script src="/js/tools.js"></script>
 <script src="/js/wt.js"></script>
+<script src="/js/providers.js"></script>
 <script src="/js/roomchat.js"></script>
+<script src="/js/opened.js"></script>
+<script src="/js/cockpit.js"></script>
 <script src="/js/main.js"></script>
 <script src="/js/navstack.js"></script>
 </body>

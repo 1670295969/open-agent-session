@@ -20,9 +20,11 @@
 opensession-server.js          入口：HTTP 服务 + 监听地址（127.0.0.1 + OPENSESSION_BIND）+ 自动开浏览器
     │
 lib/router.js                  路由总入口：只做「前缀 → 域模块」分发，无业务逻辑
-    ├── api/sessions.js        会话浏览域（列表/正文/导出/模型/搜索/删除/回收站）
-    ├── api/run.js             会话执行域（新建/终端恢复/embed SSE/移交简报/占用查询）
-    ├── api/worktree.js        Worktree 域（审查/回流/删除保护/fan-out）
+    ├── api/sessions.js        会话浏览域（列表/正文/导出/模型/搜索/删除/回收站/线程注解）
+    ├── api/run.js             会话执行域（新建/终端恢复/embed SSE/移交简报/占用查询/未关闭会话统计）
+    ├── api/worktree.js        Worktree 域（审查/回流/删除保护/fan-out/生命周期清理）
+    ├── api/cockpit.js         指挥看板聚合（单端点 GET /api/cockpit）
+    ├── api/providers.js       Provider CLI 配置域（/api/providers*）
     ├── api/rooms.js           会话室域（群聊 + 黑板 + 飞书桥）
     ├── api/peer.js            对等协作域（入站 /api/peer/* + 管理 /api/peers/*）
     ├── api/misc.js            杂项（文件预览/目录/待办/用量）
@@ -36,13 +38,15 @@ lib/router.js                  路由总入口：只做「前缀 → 域模块�
   peer/ + ssrf.js              对等身份/配对/出站客户端 + 出站 URL 安全校验
   feishu/                      WSClient 长连接桥
   gateway/                     供应商池/翻译/转发/agent 指向
-  board.js todos.js usage.js handoff.js occupancy.js worktree.js   单文件能力模块
+  board.js todos.js usage.js handoff.js occupancy.js worktree.js  单文件能力模块
+  threadmeta.js providers.js   轻量注解/配置层（会话正文/CLI 启动各自的「我们自己的那份状态」）
   基础设施：config platform utils cwd static trash* terminal* models exporter fileview search zstd
 
 public/                        前端（无框架、无构建，脚本平铺 <script src>）
   js/state.js 全局状态 + js/toolsdef.js 工具清单单一来源
   js/list|chat|search|del|peek|embed|newmodal|outline 主视图
   js/roomchat.js 群聊+对等面板  js/wt.js worktree  js/gateway.js 网关
+  js/threads.js 线程注解菜单  js/providers.js Provider 配置页签  js/opened.js 未关闭面板  js/cockpit.js 看板
   js/palette.js Ctrl+K  js/navstack.js 手机导航栈  js/dirpicker.js 目录选择器
 ```
 
@@ -132,6 +136,24 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **方案**：只改样式、零 DOM/JS 改动。① `:root` 设计令牌整体重写（`--bg/--panel/--accent` + 新增 `--grad-accent/--glass/--sh-1..3/--ease`），全文件既有的 `var()` 引用自动跟随；② 新观感集中写在 `app.css` 文件末尾「视觉重设计 v2」追加块，靠同特异性后写覆盖既有规则；③ 强调色全局替换（`#5b9dff→#6ea8ff`）同步进 `room.css`、`tools.js` 的 `AGENT_COLORS`、`index.html` theme-color、manifest。
 - **取舍**：追加块策略的代价是层叠陷阱多（详见 README 踩坑备忘「视觉重设计」条目）——`backdrop-filter` 造堆叠上下文、hover 部分属性覆写漏底、后加载 CSS 覆盖失效，全部经子 agent 审查 + Playwright 实测逐条修复。位移型 hover 统一收进 `@media (hover:hover) and (min-width:641px)`；`prefers-reduced-motion` 兜底块（`!important`）拦住全部新动画且 to 帧均为终态，不会留下隐形元素。不给 `renderChat` 重绘的消息区加逐条入场动画（会整屏闪 + 干扰 hitflash 定位）。
 
+### 3.10 线程管理：注解层而非第二数据源（`threadmeta.js`）
+
+- **背景**：T3 Code 的线程管理（Pinned / Archived / Snooze 定时唤醒）体验好，但它的线程归它所有；opensession 的会话正文散在五家 CLI 的文件里（§3.1 文件是真相源），不可能把会话「移动」到归档库。
+- **方案**：只存注解。`threads.json` 以会话文件路径为键存 `{pinned, archivedUntil, woken, ts}`，`decorate(list)` 在聚合结果上原地加字段 + 稳定重排（置顶段提前）。「归档隐藏」由前端视图 chips（活跃/置顶/归档）按 `archived` 字段路由实现，后端列表接口永远返回全量——9 个数组契约消费方零改动。Snooze 唤醒用**惰性 requeueDue()**：每次列表刷新清掉到期项并打 `woken` 回执，不起定时器。
+- **取舍**：键选 `file` 不选 `id`——file 是列表去重主键且跨工具唯一，fork 场景下（id 变、file 也变）注解自然不串位；不引入定时器是零依赖单进程纪律的延续，代价是「唤醒时刻准点性」取决于列表刷新频率（移动端 15s 轮询，足够）。decorate 挂点必须覆盖 getAllSessions 的缓存路径（`annotate()`），这是 SWR 与派生状态的经典冲突点。
+
+### 3.11 Worktree 清理：判定成本分级 + 危险操作留补丁（`worktree.js`）
+
+- **背景**：fan-out / worktree 恢复用得多了，`~/.config/opensession/worktrees/` 里堆死副本。需要一个「哪些能安全删」的判定 + 批量回收。
+- **方案**：`wtLifecycle()` 三级判定——`merged`（先 `merge-base --is-ancestor` 认常规合并血缘，`git cherry` patch-id 兜 rebase/squash）、`ahead`（相对创建基线 merge-base 的独有提交）、`activeAt`（目录 mtime 与 git 提交时间取大）。prune 分 dryRun 预览（返回候选+risky，前端与真实删除同一渲染路径）与实删；risky 项只有 `force` 才删，且删前 `format-patch`/`diff` 存进 `prune-log.jsonl`。定时巡检 setInterval `.unref()`，默认关闭。
+- **取舍**：`--is-ancestor` 先行而不是只跑 cherry——实测 `merge --no-ff` 后 merge-base 恰为分支 tip，cherry 单独用没问题但「ahead>0 才检查」的短路会漏判（踩坑）；基线用 merge-base 而非 main HEAD——worktree 建立后主线继续前进，相对 main 的 ahead 会把「主线的新提交」误算成副本的独有工作。补丁存档不自动回放：影子分支可能早已删，回放语义复杂，留人工通道。
+
+### 3.12 Provider 配置：两个消费点的一致性（`providers.js`）
+
+- **背景**：T3 Code 的 Providers 页让你改 CLI 的启动方式（换 binary、加参数、多账号）。opensession 有两条跑 agent 的路——页面内 spawn（embed）和终端命令串（terminal），配置必须同时作用于两条路，否则「面板里改了，终端里没变」是最糟的漂移。
+- **方案**：`applyToSpawn()`（对象语义：env 合并进 spawn env）与 `applyToCmd()`（字符串语义：bin 替换行首命令名、args 插在命令名后、env 用 `env K=V` 前缀）成对实现，同源于 `providers.json`。shadow home 克隆主 home 顶层配置文件并挂到 `CODEX_HOME`/`CLAUDE_CONFIG_DIR`；扫描根经 `homeDirs()` 扩展，影子会话可见。
+- **取舍**：`applyToCmd` 的字符串手术只替换**行首**命令名（模板都是 `codex resume …`），不做全句解析——过度工程且易误伤引号内容；Windows 终端路径不带 env 前缀（cmd.exe 语法不同），shadow home 在「Windows + 终端恢复」这一格降级不支持，页面内路径不受影响。cloneHome 只拷顶层配置文件、不拷会话目录——影子 home 的使命是换账号登录态，不是搬历史。
+
 ## 4. 数据文件布局
 
 全部在 `~/.config/opensession/`（`OPENSESSION_HOME` 无关，跟随 `$HOME`）：
@@ -146,6 +168,10 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 | `feishu.json` | 桥凭据与绑定 | 600 |
 | `peer.json` | 本机 peerId / inboundToken / 对端列表 | 600（token 不回传前端列表） |
 | `todos.json` | 待办勾选状态（条目本身每次重扫生成） | — |
+| `threads.json` | 线程注解（置顶/归档/唤醒回执，键 = 会话文件路径） | 600 |
+| `providers.json` | 各 CLI 启动配置（bin/args/env，可含指向凭据的路径） | 600 |
+| `homes/<tool>-<name>/` | shadow home（主 home 顶层配置文件的克隆，多账号） | 700 目录 / 600 文件 |
+| `prune-log.jsonl` | worktree 强删前的补丁存档（人工恢复通道） | 600 |
 | `worktrees/` | worktree 登记 | — |
 | `appdir` | 安装时记录的项目路径 | — |
 
@@ -162,6 +188,7 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 | 对等入站 | 配对令牌（恒定时间）+ `allowLocalTurn` + 回合只经 embed/attach/stop 三个受控口 |
 | 对等出站 | SSRF 全量校验 + 钉 IP + 逐跳重定向复查 |
 | 文件预览 | 只读；大文件按行窗口取，不整读 |
+| Provider 配置 | env 键名正则白名单（`^[A-Za-z_][A-Za-z0-9_]*$`）防注入；bin/args 只影响本机 spawn，不接网络输入；shadow home 删除路径必须落在 `homes/` 前缀内 |
 
 ## 6. 已知限制
 

@@ -51,10 +51,13 @@ function mainMenuAct(act) {
   closeMainMenu();
   if (act === "refresh") return refreshAll(document.getElementById("mmbtn"));
   if (act === "rooms") return rmOpen();
+  if (act === "cockpit") return cmdOpen();
   if (act === "gateway") return gwOpen();
+  if (act === "opened") return openOpened();
   if (act === "todos") return toolsOpen("todos");
   if (act === "usage") return toolsOpen("usage");
   if (act === "worktree") return toolsOpen("worktree");
+  if (act === "providers") return toolsOpen("providers");
   if (act === "side") return toggleSide();
 }
 
@@ -106,6 +109,9 @@ function updateFilterBtn() {
     ? (TOOL_LABELS[state.typeFilter] || state.typeFilter) : "";
   if (tool) parts.push(tool);
   if (state.timeFilter) parts.push(state.timeFilter === 1 ? "今天" : state.timeFilter + "天");
+  if (state.viewFilter && state.viewFilter !== "active") {
+    parts.push(state.viewFilter === "pinned" ? "📌置顶" : "🌙归档");
+  }
   const q = ($("#search") && $("#search").value || "").trim();
   if (q) parts.push("“" + (q.length > 8 ? q.slice(0, 8) + "…" : q) + "”");
   const sum = $("#fbtsum");
@@ -270,6 +276,8 @@ function boot() {
     restoreRun().catch(() => {});
     // 「创建中」侧栏占位轮询（含其它标签页/设备发起的回合）
     startPendWatch();
+    // 未关闭会话徽标：首拉 + 60s 轮询（防暴涨统计，见 opened.js）
+    startOpenedWatch();
   }).catch((e) => {
     console.error(e);
     toast("加载会话列表失败: " + e);

@@ -25,10 +25,14 @@
 | 会话移交 | 把任意会话压缩成自包含交接简报，跨工具续接 | `lib/handoff.js` |
 | 占用检测 + 分身 | resume 前查同类进程是否持有会话文件；被占时引导 fork 分身继续 | `lib/occupancy.js` |
 | 关闭接管 | 会话关闭时一键「在其他 Agent / 群组里恢复」 | `lib/api/run.js`、`public/js/embed.js` |
+| 未关闭会话统计 | ps/lsof/cwd 三路反扫「页面外还开着」的 agent 进程，逐条关闭防暴涨 | `lib/occupancy.js`、`public/js/opened.js` |
+| 指挥看板 | 多会话卡片一屏指挥：运行状态 / 最近动作 / git / tokens 四层密度 | `lib/api/cockpit.js`、`public/js/cockpit.js` |
+| 线程管理 | 会话置顶 📌 / 归档 🌙 / Snooze 定时唤醒（借鉴 T3 Code 线程管理） | `lib/threadmeta.js`、`public/js/threads.js` |
+| Provider 配置 | 每个 CLI 的 bin / 附加参数 / 环境变量 / shadow home 多账号（借鉴 T3 Code） | `lib/providers.js`、`public/js/providers.js` |
 | 群聊（多 Agent 会话室） | 一房多 agent，服务端串行泵调度，broadcast / mention 两模式，互@链式应答 | `lib/groupchat/` |
 | 全局记忆库（黑板） | 跨房间、跨会话的 KV 长期记忆，按水位增量投喂 | `lib/board.js` |
 | 飞书 / Lark 桥 | 长连接把一个飞书会话绑一个房间，在群里 @ 机器人即可驱动房间 | `lib/feishu/` |
-| Worktree 隔离 | git worktree 任务沙箱：diff 审查 / 一键回流 / 删除保护 / fan-out 并行对比 | `lib/worktree.js`、`public/js/wt.js` |
+| Worktree 隔离 | git worktree 任务沙箱：diff 审查 / 一键回流 / 删除保护 / fan-out 并行对比 / 生命周期清理（merged+不活跃判定、prune、定时巡检） | `lib/worktree.js`、`public/js/wt.js` |
 | 本地 AI 网关 | 供应商池 + 四族协议翻译 + 多 key 轮换 + Agent 指向 | `lib/gateway/` |
 | 跨设备对等协作 | 把别人机器上的 agent 加成房间成员；入站受控执行（配对令牌 + SSRF 防护） | `lib/peer/`、`lib/ssrf.js` |
 | 文件预览 / 待办 / 用量 | 正文路径可点开预览；跨会话待办汇总；token 用量矩阵 | `lib/fileview.js`、`lib/todos.js`、`lib/usage.js` |
@@ -350,9 +354,11 @@ opensession/
 │   ├── static.js               静态资源服务（public/ 下的 html、css、js，ETag 304 协商）
 │   ├── router.js               HTTP 路由总入口（按域分发到 api/*，见「HTTP 接口」）
 │   ├── api/                    路由按域拆分
-│   │   ├── sessions.js             会话浏览（列表/正文/导出/模型/搜索/删除/回收站）
-│   │   ├── run.js                  会话执行（新建/终端恢复/嵌入对话 SSE/移交简报/占用查询/关闭接管）
-│   │   ├── worktree.js             Worktree 隔离（审查/回流/删除保护/fan-out）
+│   │   ├── sessions.js             会话浏览（列表/正文/导出/模型/搜索/删除/回收站/线程注解 /api/threads/*）
+│   │   ├── run.js                  会话执行（新建/终端恢复/嵌入对话 SSE/移交简报/占用查询/关闭接管/未关闭会话统计）
+│   │   ├── worktree.js             Worktree 隔离（审查/回流/删除保护/fan-out/生命周期清理）
+│   │   ├── cockpit.js              指挥看板聚合数据（GET /api/cockpit，四层信息密度卡片）
+│   │   ├── providers.js            Provider CLI 配置（/api/providers*）
 │   │   ├── rooms.js                会话室（群聊）+ 黑板 + 飞书/Lark 桥
 │   │   ├── peer.js                 对等协作：入站 /api/peer/* + 本机管理域 /api/peers/*
 │   │   ├── misc.js                 杂项（文件预览/目录浏览/待办/用量）
@@ -366,11 +372,13 @@ opensession/
 │   ├── models.js               模型 / 思考强度目录（10 分钟缓存）
 │   ├── exporter.js             Markdown 导出
 │   ├── handoff.js              会话移交：任意会话 → 自包含交接简报（跨工具续接）
-│   ├── occupancy.js            resume 前占用检测（lsof 查同类进程持有会话文件）
+│   ├── occupancy.js            resume 前占用检测（lsof 查同类进程持有会话文件）+ 未关闭会话三路反扫（ps/lsof/cwd）
+│   ├── threadmeta.js           线程元数据：置顶 / 归档 / Snooze 定时唤醒（threads.json，文件是真相源，只存注解）
+│   ├── providers.js            Provider CLI 配置：bin/args/env + shadow home 多账号（两处消费点：embed spawn / terminal cmd）
 │   ├── board.js                全局共享记忆库（黑板）：跨房间 KV，seq 水位增量投喂
 │   ├── todos.js                跨会话待办提取（启发式扫描 assistant 正文）
 │   ├── usage.js                token 用量矩阵（会话文件 usage 行 + 网关用量两路聚合）
-│   ├── worktree.js             git worktree 生命周期 + diff 审查 + 回流 + fan-out
+│   ├── worktree.js             git worktree 生命周期 + diff 审查 + 回流 + fan-out + merged/不活跃判定与清理（prune + 定时巡检）
 │   ├── fileview.js             本地文件预览：路径解析（含 :行号）、按行取窗口、编辑器定位
 │   ├── terminal.js             终端启动统一入口（命令模板 + 平台选择）
 │   ├── terminal-linux.js       Linux：终端候选 + sandbox DBus 修复 + /proc 探环境
@@ -424,8 +432,12 @@ opensession/
     └── js/
         ├── state.js             全局状态 + 格式化工具（含平台相关文案）
         ├── toolsdef.js          工具清单单一来源（新增/下线工具只改这里）
-        ├── tools.js             会话增强面板骨架（worktree 页签内容由 wt.js 接管）
-        ├── wt.js                Worktree 全功能域：总览 / diff 抽屉 / 回流 / fan-out
+        ├── tools.js             会话增强面板骨架（worktree 页签内容由 wt.js 接管，provider 页签由 providers.js 接管）
+        ├── wt.js                Worktree 全功能域：总览 / diff 抽屉 / 回流 / fan-out / 批量清理卡片
+        ├── providers.js         Provider 配置页签：bin / args / env / shadow home 克隆与移除
+        ├── threads.js           线程管理：置顶 / 归档 / Snooze 弹层菜单、唤醒回执
+        ├── opened.js            未关闭会话面板：统计、逐条关闭、☰ 菜单徽标轮询
+        ├── cockpit.js           指挥看板：多会话卡片流（状态 / 最近动作 / git / tokens）
         ├── gateway.js           网关五个页签：供应商 / 路由组 / Agent 指向 / 用量 / 接入
         ├── roomchat.js          群聊前端：房间列表 / 时间线 / 成员（含远程成员）/ 黑板 / 飞书桥 / 对等协作面板
         ├── md.js                轻量 Markdown 渲染（零依赖，先转义再解析）
@@ -1442,6 +1454,47 @@ resume 之前先确认没有**同类 agent 进程**还持有这个会话文件�
 
 页面内会话点「关闭」时弹窗给三条路：直接关闭 / 在其他 Agent 里恢复（自动带移交简报，见 `lib/handoff.js`）/ 加进群组继续。跨 agent 续接靠的是**自包含简报**——目标 agent 不需要能读源会话文件，纯文本粘贴即可继续（单轮正文截 900 字、默认取最近 12 轮、涉及文件最多列 30 个）。
 
+## 未关闭会话统计与关闭（2026-12-08）
+
+agent CLI 在页面外（终端、IDE 插件）开着的会话进程不会随页面关闭而死，日积月累导致「未关闭会话暴涨」（占内存、锁文件、resume 冲突）。`lib/occupancy.js` 的 `listOpenedSessions()` 三路反扫出一张「还开着」清单：
+
+- **ps 命令行**：`ps -eo pid,args` 匹配各家 CLI 的 `resume`/交互进程特征；
+- **lsof fd**：`lsof -F pc` 找持有会话文件的进程（覆盖命令行特征认不出的插件进程）；
+- **cwd 时间窗**：进程工作目录 + 启动时间粗筛兜底（标 `how:"cwd"`，置信度最低，直杀前必须确认）。
+
+每行 `{tool, pid, file?, how}`；`file` 识别到具体会话的走行级关闭，认不到的（daemon 之类）按 pid 直杀（`POST /api/session/kill-pid`，前端二次确认）。页面内回合（`how:"self"`）不混进来——那是 `/api/run/list` 的职责，面板合并展示为「本页面体系」。入口：☰ 菜单带未关闭数徽标（boot 拉一次 + 60s 轮询，`document.hidden` 跳过；短 TTL 缓存防统计接口被打爆）。
+
+## 指挥看板 cockpit（2026-12-08）
+
+一屏卡片流同时指挥多个会话（借鉴 All Agents in One）。单端点 `GET /api/cockpit?hours=N`（默认 24），每卡四层信息密度，全部是**读取聚合**，发送/停止复用既有 `/api/embed`、`/api/run/stop`：
+
+1. **运行状态**：embed runs 注册表里该会话有无 running 回合（含 startedAt 计时）；
+2. **最近动作**：tail 会话文件尾部 ~96KB 解析最后几条工具调用/回复（不整读大文件）；
+3. **git**：cwd 分支 + 脏文件数（15s TTL 缓存，`execFileSync` 免注入）；
+4. **tokens/模型**：整文件 usage 统计按 (mtime,size) 缓存，文件没变零成本。
+
+卡片上限 24（再多没人看，纯耗 IO）；「完成待查看」水印在前端 localStorage，后端只标 `lastKind` 供判定。
+
+## 线程管理：置顶 / 归档 / Snooze（2026-12-09，借鉴 T3 Code）
+
+T3 Code 的线程有 Settled / Working / Pinned / Snooze 四态；opensession「文件是真相源」，正文不归我们管，所以只做**轻量注解层** `lib/threadmeta.js`（`threads.json`，键 = 会话文件路径）：
+
+- `pinned`：列表恒排最前 + 📌 徽标；
+- `archivedUntil`：未到期 → 「活跃」视图隐藏（归档视图可见，🌙 + 唤醒时刻）；0 = 未归档；
+- **Snooze 定时唤醒**：`archive(file, until)` 带到期时间戳。不做独立定时器——`requeueDue()` 在每次列表刷新时惰性清掉到期项并打 `woken` 回执（前端提示一次后 `woken-clear`），对单进程零依赖架构是明显的取舍；
+- 🔴 **decorate 契约**：`getAllSessions` 有 9 个数组契约消费方，decorate 只做**原地注解**（加字段 + 稳定重排），绝不 reduce 数组——「归档隐藏」由前端按 `archived` 字段路由视图实现。另外 `/api/sessions` 走 15s SWR 缓存，注解必须在**每个返回路径**上应用（`annotate()`），只挂在 refresh() 里会导致置顶/归档操作 15 秒不可见（实测踩坑）。
+
+前端 `public/js/threads.js`：列表行 🧷 按钮弹菜单（置顶/归档/1h/3h/今晚18点/明早8点 Snooze）+ 顶栏「活跃 / 📌 置顶 / 🌙 归档」视图 chips（归档 chip 带计数）；会话页顶栏「⋯」菜单同入口。
+
+## Provider CLI 配置（2026-12-09，借鉴 T3 Code）
+
+`lib/providers.js` + `public/js/providers.js`（增强面板 ⚙️ 页签）：每个 agent 工具一份本机启动配置——自定义 binary、附加命令行参数、附加环境变量，外加 **shadow home 多账号**：
+
+- 落盘 `providers.json`（600，值支持 `~` 展开，env 键名白名单正则校验，args ≤32 个）；
+- **shadow home**：`cloneHome(tool,name)` 把主 home **顶层**登录/配置文件（≤2MB，跳过目录与 `.lock/.sock/.tmp/.log`）复制到 `homes/<tool>-<name>/`、chmod 600，并把 `CODEX_HOME` / `CLAUDE_CONFIG_DIR` 指过去——同机多账号互不登出。只有 codex/claude 有官方 home 覆盖机制；其余工具仅支持 bin/args/env。空克隆回滚（登录态没带过来的影子 home 是废目录）；
+- **两处消费点**必须保持一致，否则「页面内跑」与「终端里跑」配置漂移：`lib/embed/index.js` spawn 前 `applyToSpawn()`、`lib/terminal.js` 命令串 `applyToCmd()`（bin 换行首命令名、args 插命令名后、env 走 `env K=V` 前缀——Windows cmd.exe 语法不同，终端路径降级只换 bin/args）；
+- 扫描根经 `homeDirs(tool)` 扩展（主 home + env 指过去的影子 home），影子会话在列表里不失踪。
+
 ## Worktree 任务隔离（2026-12-03，借鉴 Orca）
 
 `lib/worktree.js` + `lib/api/worktree.js` + `public/js/wt.js`：
@@ -1451,6 +1504,14 @@ resume 之前先确认没有**同类 agent 进程**还持有这个会话文件�
 3. 回流：cherry-pick / patch 双通道 apply 回主工作区，完成「隔离 → 审查 → 回流」闭环；
 4. 删除保护：有未提交改动或独有提交时 `removeWt` 抛结构化 JSON → HTTP 409 → 前端弹确认，必须带 `force`；
 5. fan-out：同一需求并行开多个 worktree+agent，各自跑完后并排 diff 挑最优。
+
+**生命周期清理（2026-12-09，借鉴 T3 Code）**——`wtLifecycle()` 给每个 worktree 补三个判定：
+
+- `merged`：分支提交是否已全部并入主线。🔴 先 `git merge-base --is-ancestor branch main`（认常规 `merge --no-ff`——这种情况 merge-base 就是分支 tip，`mergeBase..HEAD` 恒空，只靠 ahead 计数会漏判），再 `git cherry main branch` 兜底（按 patch-id，认 rebase/squash 合并）；merged 时 ahead 置 0。
+- `ahead`：相对**创建基线**（merge-base）的独有提交数；`changed`：未提交改动文件数。
+- `activeAt`：目录 mtime 与 git log 最后提交时间取大 → 前端 💤 N天未动 标签。
+
+`POST /api/worktree/prune {merged, inactiveDays, force, dryRun}`：dryRun 返回**候选清单**（含 risky 标记）供前端预览，与真实删除同一条渲染路径；risky（有独有提交/脏改动）默认保留，`force` 才删且删前把补丁导出到 `prune-log.jsonl` 留手恢复的后路。定时巡检 `schedulePrune()` 由 `settings.json` 的 `wtPrune` 控制（默认关，`enabled/merged/inactiveDays/intervalHours`），setInterval 不吊住进程退出。
 
 ## 跨设备对等协作（远程 agent 成员，2026-12-08）
 
@@ -1510,14 +1571,27 @@ resume 之前先确认没有**同类 agent 进程**还持有这个会话文件�
 | GET | `/api/browse?path=` | 列子目录（目录选择器用，`lib/cwd.js browseDir`，规则与新建会话一致） |
 | GET | `/api/handoff?file=&tool=&turns=` | 会话移交简报（自包含纯文本，跨工具续接用） |
 | GET | `/api/session/holders?file=&tool=` | resume 前占用检测（lsof，返回持有该文件的同类进程；无法检测的平台返回空） |
+| GET | `/api/session/opened` | 未关闭会话清单（ps/lsof/cwd 三路反扫 + 页面内回合合并，每行 `{tool,pid,file?,how}`，短 TTL 缓存） |
+| POST | `/api/session/kill-pid` | 按 pid 直杀识别不到会话的进程（前端须二次确认） |
 | POST | `/api/session/close` | 页面内会话关闭钩子（前端据此弹「接管 / 群组恢复」引导） |
+| GET | `/api/cockpit?hours=` | 指挥看板聚合数据：运行状态 + 尾部最近动作 + git 分支/脏数 + tokens/模型（卡片 ≤24） |
+| GET | `/api/threads/*` | 线程注解见下（`lib/threadmeta.js`，decorate 只原地加字段不动数组契约） |
+| POST | `/api/threads/pin` | `{file,on}` 置顶开关 |
+| POST | `/api/threads/archive` | `{file,until}`；`until>0` = Snooze 定时唤醒（epoch ms），0/缺省 = 无限期归档 |
+| POST | `/api/threads/unarchive` / `/api/threads/woken-clear` | 取消归档 / 清除唤醒回执（前端提示一次后调） |
 | GET | `/api/todos` / POST `/api/todos/toggle` | 跨会话待办清单 / 勾选状态（状态存 `todos.json`，条目每次重扫生成） |
 | GET | `/api/usage?days=` | token 用量矩阵（会话 usage 行 + 网关用量两路聚合，按 Agent × 按日） |
 | GET | `/api/run/list` `/api/run/status?runId=` / POST `/api/run/attach` `/api/run/stop` | 回合注册表（`lib/embed/runs.js`）：列出进行中/刚结束的回合、查状态、按 `since` 断线续播（SSE）、显式终止 |
 | GET | `/api/worktree/status` / `/api/worktree/diff?path=` | worktree 总览（分支/脏状态/领先提交数/fan-out tag）/ 相对基线 diff |
+| GET | `/api/worktree/lifecycle` | 带清理判定的总览：`merged`（is-ancestor + cherry 兜底）/ `ahead` / `changed` / `activeAt` / `protected` |
+| POST | `/api/worktree/prune` | `{merged,inactiveDays,force,dryRun}` 批量清理；dryRun 返回候选（含 risky）供预览；risky+force 删前补丁存档 `prune-log.jsonl` |
+| GET / POST | `/api/worktree/prune-config` | 自动巡检配置（settings.wtPrune：enabled/merged/inactiveDays/intervalHours）+ lastPrune |
 | POST | `/api/worktree/mergeback` / `/api/worktree/remove` | 一键回流（cherry / patch）/ 删除（脏或有独有提交 → 409 + 结构化 JSON，需 `force`） |
 | POST | `/api/resume-worktree` | 在独立 worktree 里恢复会话 |
 | POST / GET | `/api/fanout/start` / `/api/fanout` `/api/fanout/board` `/api/fanout/kill` | fan-out 并行对比：起多路 worktree+agent / 状态 / 共享板 / 终止 |
+| GET | `/api/providers` | 五个工具的启动配置视图（bin/binResolved/args/env/homeEnvKey/homeDir/shadowHome/shadowExists） |
+| POST | `/api/providers/set` | `{tool,bin,args,env}` 全量覆盖单工具配置（env 键名正则白名单，值支持 `~`） |
+| POST | `/api/providers/clone-home` / `/api/providers/remove-home` | 克隆影子 home（`{tool,name}`，仅 codex/claude）/ 删除并把 home env 指回主 home |
 | GET | `/api/rooms` / `/api/room?id=` / `/api/room/events?id=` | 房间摘要列表 / 单房间全量 / 房间 SSE 事件流（`msg`/`mstart`/`mdelta`/`mthink`/`mdone`/`queue`/`room`） |
 | POST | `/api/room/create` `/api/room/send` `/api/room/stop` `/api/room/member` `/api/room/delete` `/api/room/board` | 建房 / 发言入队（`@名字` 可点名）/ 停当前回合 / 成员增删（`act:add` 支持 `remote:{url}`+`remoteDir`+`session` 续接）/ 删房 / 房间读写黑板 |
 | GET / POST | `/api/board` `/api/board/put` `/api/board/del` `/api/board/clear` | 全局记忆库（黑板）：KV 读 / 写 / 删 / 清空（`lib/board.js`） |
@@ -1683,6 +1757,10 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
     排在 `app.css` 之后，同名规则后表获胜 → 跨文件的新样式（tab 渐变、bar 玻璃）必须搬进各自 CSS 末尾。
   - **手机档 `#side` 是全屏抽屉**：追加块的右缘 1px 亮线 + 辉光 + `backdrop-filter` 要限定
     `@media (min-width:641px)`，否则违背「列表铺满无边框」且低端安卓折叠动画逐帧合成开销大。
+- **SWR 缓存路径不吃 decorate**：`/api/sessions` 命中 15s 缓存时直接回缓存数组，注解只挂在 `refresh()` 里会导致置顶/归档操作最长 15 秒不可见 → `annotate()`（requeueDue + decorate）挂在 **getAllSessions 的每个返回路径**上；threadmeta.load 有 mtime 缓存，每次调用近乎零成本。
+- **`git merge --no-ff` 让 merged 判定漏报**：合并后 merge-base 恰好等于分支 tip，`mergeBase..HEAD` 计数恒 0，旧代码「ahead>0 才跑 cherry」直接跳过判定 → 先 `merge-base --is-ancestor branch main`（认常规合并的血缘），`git cherry`（patch-id）只兜 rebase/squash。
+- **prune dryRun 不能返回空数组**：预览与真实删除必须走同一条渲染路径（返回候选+ risky 标记），否则前端「预览要删哪些」永远显示空表，用户第一眼看不到会删什么。
+- **future 时间别用 fmtRelTime**：它按「x 前」格式化过去时刻，Snooze 唤醒时间直接 `toLocaleTimeString` 取时:分。
 
 ## 许可证
 

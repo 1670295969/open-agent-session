@@ -6,6 +6,12 @@
 function filteredSessions() {
   let set = state.sessions;
   if (state.typeFilter !== "all") set = set.filter((s) => s.tool === state.typeFilter);
+  // 视图分流（线程管理）：活跃 = 非归档；pinned / archived = 只看对应子集。
+  // 后端 decorate 保持数组全量可见（9 处数组契约消费者），隐藏只发生在这里。
+  const view = state.viewFilter || "active";
+  if (view === "active") set = set.filter((s) => !s.archived);
+  else if (view === "pinned") set = set.filter((s) => s.pinned && !s.archived);
+  else if (view === "archived") set = set.filter((s) => s.archived);
   // 时间筛选：按 mtime 落在最近 N 天内。0 = 不限。
   if (state.timeFilter) {
     const since = Date.now() - state.timeFilter * 86400000;
@@ -34,6 +40,16 @@ function itemEl(s, withBadge) {
   const emptyTag = s.empty
     ? '<span class="badge empty" title="该会话文件只有元数据，没有对话正文">空</span>'
     : "";
+  // 线程状态徽标：置顶 / 归档（带唤醒时间的 snooze 显示到点时刻）
+  const pinTag = s.pinned
+    ? '<span class="badge pin" title="已置顶">📌</span>'
+    : "";
+  const archTag = s.archived
+    ? (s.snoozed
+        ? '<span class="badge snooze" title="小睡中，' + esc(fmtTime(s.wakeAt)) + ' 自动回列表">🌙' +
+            new Date(s.wakeAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) + '</span>'
+        : '<span class="badge snooze" title="已归档">🌙</span>')
+    : "";
 
   // 多选模式下左侧显示勾选框，否则悬停显示删除按钮
   const check = state.selectMode
@@ -46,7 +62,7 @@ function itemEl(s, withBadge) {
     check +
     '<div class="body">' +
       '<div class="title">' + esc(s.title) + '</div>' +
-      '<div class="meta">' + badge + emptyTag +
+      '<div class="meta">' + badge + pinTag + archTag + emptyTag +
         '<span class="mtime" title="' + esc(fmtTime(s.mtime)) + '">' + fmtRelTime(s.mtime) + '</span>' +
         '<span>' + fmtSize(s.size) + '</span>' +
         '<span>' + esc(shortCwd(s.cwd)) + '</span>' +
@@ -78,6 +94,16 @@ function itemEl(s, withBadge) {
       askDelete(s.file);
     });
     div.appendChild(btn);
+    // 线程操作钮（置顶/归档/小睡）：放删除钮左边，同为悬停显现
+    const tb = document.createElement("button");
+    tb.className = "threadbtn";
+    tb.title = "置顶 / 归档 / 定时唤醒";
+    tb.textContent = "🧷";
+    tb.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      threadPop(tb, s);
+    });
+    div.appendChild(tb);
   }
 
   div.onclick = (ev) => onItemTap(s, ev);
@@ -111,7 +137,7 @@ function renderList() {
   // 查询签名（类型|时间|搜索词）变了 → 收回无限滚动的预铺页。
   // 放在最顶（早于全文搜索的早返回）：两种列表视图共用一套预铺状态，
   // 集中在这判断，不用在每个 filter/搜索回调里各补一行 reset。
-  const sig = [state.typeFilter, state.timeFilter, ($("#search").value || "")].join("\u0001");
+  const sig = [state.typeFilter, state.timeFilter, state.viewFilter || "active", ($("#search").value || "")].join("\u0001");
   if (sig !== state._listSig) { state._listSig = sig; state.prefPages = 1; }
   // 手机档「筛选」按钮上的条件摘要跟着列表一起更新：
   // 类型 / 时间 / 搜索词都只影响列表，挂在这里一次覆盖三条路径，
@@ -310,6 +336,8 @@ async function loadSessions(fresh) {
     state.prefPages = 1;   // 换数据集 → 无限滚动从第一页重新铺
     renderList();
     updateStats();
+    // 定时唤醒回执：列表里带着刚唤醒的条目 → toast 一次并清标记
+    if (typeof notifyWoken === "function") notifyWoken(state.sessions).catch(() => {});
   }
   if (failed) throw failed;   // 交给调用方 toast
 }
@@ -355,12 +383,31 @@ function updateStats() {
     if (b) b.textContent = c[t] || 0;
     chip.classList.toggle("zero", !(c[t] > 0));
   }
+  // 归档 chip 计数：有归档条目才显示数字，0 时留空（chip 仍可点，点了是空列表）
+  const archN = state.sessions.filter((s) => s.archived).length;
+  const archB = document.querySelector('#typebar .tchip[data-v="archived"] b');
+  if (archB) archB.textContent = archN || "";
 }
 
 function bindSearch() {
   bindSearchMode();
   bindTimeChips();
+  bindViewChips();
   bindSessPeek();
+}
+
+/* 视图 chip（活跃/置顶/归档）：与时间 chip 同机制，data-v 独立命名空间，
+   避免被 bindTimeChips 的 [data-d] 选择器误绑。 */
+function bindViewChips() {
+  document.querySelectorAll(".tchip[data-v]").forEach((ch) => {
+    ch.onclick = () => {
+      state.viewFilter = ch.dataset.v;
+      document.querySelectorAll(".tchip[data-v]").forEach((x) => x.classList.remove("on"));
+      ch.classList.add("on");
+      state.listPage = 0;
+      renderList();
+    };
+  });
 }
 
 /* ---------- hover 会话预览卡（借鉴 Antumi task-row hover peek） ----------

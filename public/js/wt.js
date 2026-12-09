@@ -10,30 +10,119 @@ function renderWt() {
     '跑完点「审查」看逐行 diff，满意点「⇦ 回流」带回主工作区，再「🗑」清理。<b>有未提交改动时删除会被拦下</b>。</div>' +
     '<div class="wt-actions"><button class="primary" onclick="fanOpen()">⚡ Fan-out 并行对比（同需求多 agent 挑最好）</button></div>' +
     '</div>';
-  toolsFetch("/api/worktree/status").then((d) => {
+  // lifecycle 带 merged/活跃时间，prune-config 带自动清理开关——并行拉，任一失败不拖垮另一路
+  Promise.all([
+    toolsFetch("/api/worktree/lifecycle").catch(() => ({ worktrees: [] })),
+    toolsFetch("/api/worktree/prune-config").catch(() => ({})),
+  ]).then(([d, cfg]) => {
     const list = d.worktrees || [];
-    if (!list.length) {
-      page(head + '<div class="tools-empty">还没有 worktree。<br>打开任意会话 → 顶栏「⋯」→「🌳 在新 worktree 恢复」，或点上方 Fan-out。</div>');
+    wtPruneCfg = cfg.settings || {};
+    wtLastPrune = cfg.lastPrune || null;
+    tools.wtRows = [];
+    const body = list.length
+      ? list.map(wtRowHtml).join("")
+      : '<div class="tools-empty">还没有 worktree。<br>打开任意会话 → 顶栏「⋯」→「🌳 在新 worktree 恢复」，或点上方 Fan-out。</div>';
+    page(head + wtPruneCardHtml(list) + body);
+  }).catch((e) => toolsErr("worktree 加载失败：" + e.message));
+}
+
+/* 行数据缓存：onclick 里嵌路径字符串会撞 HTML 引号，统一走索引 */
+function wtRowHtml(w, i) {
+  tools.wtRows = tools.wtRows || []; tools.wtRows[i] = w;
+  const idleDays = Math.floor((Date.now() - (w.activeAt || w.mtime || 0)) / 86400000);
+  const stateTag = w.merged
+    ? '<span class="wt-flag merged" title="分支提交已全部并入主线（git cherry 按 patch-id 比对）">✅ 已并入</span>'
+    : w.ahead
+      ? '<span class="wt-flag ahead" title="有 ' + w.ahead + ' 个未并入主线的提交">⎇ +' + w.ahead + ' 提交</span>'
+      : "";
+  const idleTag = idleDays >= 3
+    ? '<span class="wt-flag idle" title="最后一次活动是 ' + idleDays + ' 天前">💤 ' + (idleDays >= 30 ? Math.floor(idleDays / 30) + " 个月" : idleDays + " 天") + '未动</span>'
+    : "";
+  return '<div class="wt-row">' +
+    '<span class="wt-branch">⎇ ' + esc(w.branch || w.name) + '</span>' +
+    (w.tag ? '<span class="wt-tag">' + esc(w.tag) + '</span>' : '') +
+    '<span class="wt-flag ' + (w.dirty ? "dirty" : "clean") + '">' +
+      (w.dirty ? "● 有改动" : "○ 干净") +
+      (w.changed ? " " + w.changed + "文件" : "") + '</span>' +
+    stateTag + idleTag +
+    '<span class="wt-path">' + esc(w.path) + '</span>' +
+    '<button class="todo-btn" onclick="wtOpenDiff(tools.wtRows[' + i + '].path)" title="审查改动">🔍</button>' +
+    '<button class="todo-btn" onclick="wtRemove(tools.wtRows[' + i + '].path,false,false)" title="删除（脏改动会拦截）">🗑</button>' +
+    '<button class="todo-btn" onclick="copyText(tools.wtRows[' + i + '].path,\'已复制路径\')" title="复制路径">⧉</button>' +
+  '</div>';
+}
+
+/* ===================== 清理区（借鉴 T3 的 worktree 清理策略） ===================== */
+let wtPruneCfg = {};
+let wtLastPrune = null;
+
+function wtPruneCardHtml(list) {
+  const mergedN = list.filter((w) => w.merged && !w.changed && !w.dirty).length;
+  const idleN = list.filter((w) => (Date.now() - (w.activeAt || w.mtime || 0)) > 14 * 86400000).length;
+  const c = wtPruneCfg;
+  const lastLine = wtLastPrune && wtLastPrune.deleted
+    ? '<div class="wt-lastprune">上次自动清理 ' + fmtTime(wtLastPrune.ts) + ' · 删除 ' + wtLastPrune.deleted.length + ' 个' +
+      (wtLastPrune.deleted.some((x) => x.patch) ? '（含补丁存档，见 prune-log.jsonl）' : '') + '</div>'
+    : "";
+  return '<div class="gwcard wt-prune"><h3>🧹 批量清理 <span class="sub">已并入主线 / 长期未动的副本成堆时一键回收</span></h3>' +
+    '<div class="wp-opts">' +
+      '<label class="wp-ck"><input type="checkbox" id="wp-merged" ' + (mergedN ? "" : "disabled ") + '>删「已并入主线且干净」<b class="' + (mergedN ? "hot" : "") + '">' + mergedN + '</b></label>' +
+      '<label class="wp-ck"><input type="checkbox" id="wp-idle">删不活跃 <input type="number" id="wp-days" class="wp-num" min="1" max="365" value="14"> 天<b class="' + (idleN ? "hot" : "") + '">' + idleN + '</b></label>' +
+      '<label class="wp-ck"><input type="checkbox" id="wp-force">有独有改动也强删（删前自动导出补丁存档）</label>' +
+    '</div>' +
+    '<div class="wp-acts">' +
+      '<button onclick="wtPruneRun(true)">🔎 预览要删哪些</button>' +
+      '<button class="primary" onclick="wtPruneRun(false)">🧹 执行清理</button>' +
+      '<span class="grow"></span>' +
+      '<label class="wp-ck"><input type="checkbox" id="wp-auto" ' + (c.enabled ? "checked" : "") + ' onchange="wtPruneSaveCfg()">自动巡检' +
+      '<input type="number" id="wp-interval" class="wp-num" min="1" max="168" value="' + (Number(c.intervalHours) || 6) + '" onchange="wtPruneSaveCfg()">h/次</label>' +
+    '</div>' +
+    '<div id="wp-result"></div>' + lastLine +
+    '</div>';
+}
+
+function wtPruneRun(dryRun) {
+  const body = {
+    merged: document.getElementById("wp-merged").checked,
+    inactiveDays: document.getElementById("wp-idle").checked
+      ? Math.min(365, Math.max(1, Number(document.getElementById("wp-days").value) || 14)) : 0,
+    force: document.getElementById("wp-force").checked,
+    dryRun: !!dryRun,
+  };
+  if (!body.merged && !body.inactiveDays) { toast("先勾选至少一条清理策略"); return; }
+  toolsFetch("/api/worktree/prune", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then((r) => {
+    const el = document.getElementById("wp-result");
+    if (!r.deleted.length) {
+      if (el) el.innerHTML = '<div class="wp-hit none">' + (dryRun ? "预览：没有符合策略的 worktree" : "没有可删的") + '</div>';
       return;
     }
-    // 行数据缓存：onclick 里嵌路径字符串会撞 HTML 引号，统一走索引
-    tools.wtRows = list;
-    const rows = list.map((w, i) => {
-      return '<div class="wt-row">' +
-        '<span class="wt-branch">⎇ ' + esc(w.branch || w.name) + '</span>' +
-        (w.tag ? '<span class="wt-tag">' + esc(w.tag) + '</span>' : '') +
-        '<span class="wt-flag ' + (w.dirty ? "dirty" : "clean") + '">' +
-          (w.dirty ? "● 有改动" : "○ 干净") +
-          (w.changed ? " " + w.changed + "文件" : "") +
-          (w.ahead ? " ·" + w.ahead + "提交" : "") + '</span>' +
-        '<span class="wt-path">' + esc(w.path) + '</span>' +
-        '<button class="todo-btn" onclick="wtOpenDiff(tools.wtRows[' + i + '].path)" title="审查改动">🔍</button>' +
-        '<button class="todo-btn" onclick="wtRemove(tools.wtRows[' + i + '].path,false,false)" title="删除（脏改动会拦截）">🗑</button>' +
-        '<button class="todo-btn" onclick="copyText(tools.wtRows[' + i + '].path,\'已复制路径\')" title="复制路径">⧉</button>' +
-      '</div>';
-    }).join("");
-    page(head + rows);
-  }).catch((e) => toolsErr("worktree 加载失败：" + e.message));
+    const rows = r.deleted.map((w) =>
+      '<div class="wp-hit">' + esc(w.branch || w.name) +
+      (w.risky ? ' <span class="wp-risk">⚠ 有风险改动' + (w.patch ? '，已存档补丁' : '，补丁存档失败') + '</span>' : "") +
+      (dryRun ? "" : (w.error ? ' <span class="wp-risk">删除失败：' + esc(w.error) + '</span>' : ' <span class="wp-ok">已删</span>')) +
+      '</div>').join("");
+    if (el) el.innerHTML = '<div class="wp-sum">' + (dryRun ? "预览：将删除 " : "已删除 ") + r.deleted.length +
+      " 个，保留 " + r.kept + " 个</div>" + rows;
+    if (!dryRun) loadTab("worktree");
+  }).catch((e) => toast("清理失败：" + e.message));
+}
+
+function wtPruneSaveCfg() {
+  const body = {
+    enabled: document.getElementById("wp-auto").checked,
+    merged: document.getElementById("wp-merged") ? document.getElementById("wp-merged").checked : true,
+    inactiveDays: Math.min(365, Math.max(0, Number(document.getElementById("wp-days").value) || 14)),
+    intervalHours: Math.min(168, Math.max(1, Number(document.getElementById("wp-interval").value) || 6)),
+  };
+  toolsFetch("/api/worktree/prune-config", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then(() => toast(body.enabled
+    ? "已开启自动清理（每 " + body.intervalHours + " 小时巡检一次；手动勾选的策略即时生效）"
+    : "自动巡检已关闭")).catch((e) => toast("保存失败：" + e.message));
 }
 
 /* ===================== 在新 worktree 恢复（会话「⋯」菜单入口） ===================== */

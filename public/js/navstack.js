@@ -32,6 +32,7 @@ function navDepth() {
   if (shown("delmodal")) d++;
   if (shown("roommodal")) d++;
   if (shown("handoffmodal")) d++;
+  if (shown("openedmodal")) d++;
   if (shown("peek")) d++;
   if (typeof PAL !== "undefined" && PAL.open) d++;
   const mm = el("mmwrap"); if (mm && mm.classList.contains("open")) d++;
@@ -39,6 +40,7 @@ function navDepth() {
   if (root.classList.contains("gw-open")) d++;
   if (root.classList.contains("tools-open")) d++;
   if (root.classList.contains("room-open")) d++;
+  if (root.classList.contains("cmd-open")) d++;
   if (root.classList.contains("m-view")) d++;
   return d;
 }
@@ -53,6 +55,7 @@ function navCloseTop() {
   if (shown("delmodal")) { closeDeleteModal(); return true; }
   if (shown("roommodal")) { closeRoomModal(); return true; }
   if (shown("handoffmodal")) { closeHandoff(); return true; }
+  if (shown("openedmodal")) { closeOpened(); return true; }
   if (shown("peek")) { closePeek(); return true; }
   if (typeof PAL !== "undefined" && PAL.open) { closePalette(); return true; }
   const mm = el("mmwrap"); if (mm && mm.classList.contains("open")) { closeMainMenu(); return true; }
@@ -60,6 +63,7 @@ function navCloseTop() {
   if (root.classList.contains("gw-open")) { gwClose(); return true; }
   if (root.classList.contains("tools-open")) { toolsClose(); return true; }
   if (root.classList.contains("room-open")) { rmClose(); return true; }
+  if (root.classList.contains("cmd-open")) { cmdClose(); return true; }
   if (root.classList.contains("m-view")) { applyMobileView(false); return true; }
   return false;
 }
@@ -92,7 +96,7 @@ window.addEventListener("popstate", () => {
 // 打开类入口同步补哨兵（关层无需动作，见 navSync）。async 函数的状态变更
 // 都在首个 await 之前完成，同步返回后即对账是安全的。
 ["openSession", "openNew", "openDeleteModal", "openDirPicker", "openRoomModal",
- "openPeek", "openPalette", "openHandoff", "gwOpen", "toolsOpen", "rmOpen",
+ "openPeek", "openPalette", "openHandoff", "openOpened", "gwOpen", "toolsOpen", "rmOpen", "cmdOpen",
  "mainMenu", "barMenu"].forEach((name) => {
   const orig = window[name];
   if (typeof orig !== "function") return; // 脚本加载顺序兜底

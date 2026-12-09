@@ -403,6 +403,13 @@ function renderChat() {
   // 顶栏还被挤成 4 行（实测 112px 高）。
   // 现在只留「高频开关 + 主操作」，低频四项收进 ⋯ 菜单，按钮合计约 270px。
   const menu = [
+    // 线程管理（置顶/归档/小睡）：操作对象是「这个会话」，菜单里现取列表数据，
+    // 不依赖 state.active 上可能过期的注解。
+    '<button data-act="pin" onclick="barMenuAct(\'pin\',this)">' +
+      (listMeta(s).pinned ? "📌 取消置顶" : "📌 置顶") + '</button>',
+    listMeta(s).archived
+      ? '<button data-act="unarchive" onclick="barMenuAct(\'unarchive\',this)">☀️ 取消归档</button>'
+      : '<button data-act="archive" onclick="barMenuAct(\'archive\',this)">🌙 归档（可从「归档」筛选找回）</button>',
     '<button data-act="files" onclick="barMenuAct(\'files\',this)">' +
       (state.showFiles ? "✕ 收起文件改动面板" : "🗂 查看改动的文件") + '</button>',
     '<button data-act="reload" onclick="barMenuAct(\'reload\',this)">↻ 刷新本会话</button>',
@@ -747,8 +754,20 @@ function closeBarMenu() {
   if (btn) btn.setAttribute("aria-expanded", "false");
 }
 
+// 线程注解取列表数据（decorate 只在 /api/sessions 里做，state.active 是
+// 详情接口的产物、没有 pinned/archived 字段），按 file 回查。
+function listMeta(s) {
+  return (state.sessions || []).find((x) => x.file === s.file) || {};
+}
+
 function barMenuAct(act, btn) {
   closeBarMenu();
+  if (act === "pin") {
+    const s = state.active; if (!s) return;
+    return togglePin(s.file, !listMeta(s).pinned);
+  }
+  if (act === "archive") { const s = state.active; if (s) return archiveThread(s.file); }
+  if (act === "unarchive") { const s = state.active; if (s) return unarchiveThread(s.file); }
   if (act === "reload") return reloadActive(btn);
   if (act === "copy") return copyCmd();
   if (act === "export") return doExport();

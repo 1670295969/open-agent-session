@@ -65,6 +65,8 @@ server.once("listening", () => {
   // 缓存预热 + 后台保活：让首屏点开即秒出（配合前端 SWR，列表数据已在内存）。
   // 定时器 unref，不阻止进程退出；失败静默，首个真实请求自会兜底重扫。
   try { require("./lib/sessions").startKeepWarm(); } catch {}
+  // worktree 自动清理巡检（settings.json 的 wtPrune 开关，默认关闭；定时器 unref）
+  try { require("./lib/worktree").schedulePrune(); } catch {}
   openBrowser();
   // 桥：上次是开着的平台就尝试自动重连（飞书 / Lark 各自独立，凭据在配置里，
   // 长连接由平台侧发起）。失败不影响主服务——只是桥没连上，面板里能手动重试。

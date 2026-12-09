@@ -29,7 +29,7 @@ function rmFetch(url, opts) {
 
 function rmOpen() {
   document.documentElement.classList.add("room-open");
-  document.documentElement.classList.remove("gw-open", "tools-open");
+  document.documentElement.classList.remove("gw-open", "tools-open", "cmd-open");
   rmLoadList();
 }
 

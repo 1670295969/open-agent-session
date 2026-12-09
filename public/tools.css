@@ -258,3 +258,49 @@ table.usage-tbl td.day { color: var(--txt); }
   -webkit-backdrop-filter: blur(12px) saturate(1.2);
 }
 #tooltabs button.on { background: var(--grad-accent); border-color: transparent; color: #0d1220; }
+
+/* ---------- worktree 生命周期状态标记（借鉴 T3 清理策略） ---------- */
+.wt-flag.merged { background: #1e3524; color: #79c78e; }
+.wt-flag.ahead { background: #26324a; color: #8fb4e8; }
+.wt-flag.idle { background: transparent; border: 1px dashed #5b6068; color: var(--dim); }
+
+/* 批量清理区 */
+.wt-prune { margin-bottom: 4px; }
+.wp-opts, .wp-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.wp-opts { margin: 8px 0; }
+.wp-acts { margin-top: 4px; }
+.wp-ck { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--txt); cursor: pointer; }
+.wp-ck b { font-weight: 650; color: var(--dim); }
+.wp-ck b.hot { color: #e0b070; }
+.wp-num { width: 54px; padding: 3px 6px; font-size: 13px; }
+.wp-acts .grow { flex: 1; }
+.wp-acts button { font-size: 13px; padding: 5px 11px; }
+#wp-result { margin-top: 8px; }
+.wp-sum { font-size: 12.5px; color: var(--dim); margin-bottom: 4px; }
+.wp-hit { font-size: 12.5px; padding: 3px 8px; border-radius: 6px; background: var(--sunk); margin: 3px 0; font-family: var(--mono); }
+.wp-hit.none { color: var(--dim); background: transparent; }
+.wp-risk { color: #e0a070; }
+.wp-ok { color: #79c78e; }
+.wt-lastprune { margin-top: 8px; font-size: 12px; color: var(--dim); }
+
+/* ============ Provider 配置页签（⚙️） ============ */
+.pv-card h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pv-resolved { font-size: 11.5px; font-weight: normal; color: #79c78e; font-family: var(--mono); }
+.pv-resolved.miss { color: #e0a070; }
+.pv-shadow-tag { font-size: 11px; font-weight: normal; padding: 1px 7px; border-radius: 999px; border: 1px dashed #8ab4f8; color: #8ab4f8; }
+.pv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.pv-f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
+.pv-f input { background: var(--sunk); border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; color: var(--fg); font-family: var(--mono); font-size: 12.5px; }
+.pv-envwrap { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
+.pv-envtitle { font-size: 12px; color: var(--dim); padding-top: 6px; }
+.pv-env { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 220px; }
+.pv-envrow { display: flex; gap: 6px; align-items: center; }
+.pv-envrow .pv-k { width: 200px; }
+.pv-envrow input { background: var(--sunk); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; color: var(--fg); font-family: var(--mono); font-size: 12px; }
+.pv-envrow .pv-v { flex: 1; min-width: 120px; }
+.pv-home { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--dim); background: var(--sunk); border-radius: 8px; padding: 7px 10px; margin: 8px 0; }
+.pv-home b.hot { color: #8ab4f8; }
+.pv-home b.cold { color: #e0a070; }
+.pv-homename { width: 140px; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; color: var(--fg); font-size: 12px; }
+.pv-nohome { font-size: 12px; color: var(--dim); margin: 6px 0; }
+.pv-acts { display: flex; gap: 8px; margin-top: 8px; }

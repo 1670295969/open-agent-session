@@ -25,7 +25,7 @@ function toolsOpen(tab) {
   tools.open = true;
   if (tab) tools.tab = tab;
   document.documentElement.classList.add("tools-open");
-  document.documentElement.classList.remove("gw-open");
+  document.documentElement.classList.remove("gw-open", "cmd-open");
   // 首次打开（或结构丢失）才重建外壳，之后只切 tab + 填 body
   if (!document.getElementById("toolsbar")) {
     document.getElementById("toolsview").innerHTML = toolsShell();
@@ -73,6 +73,8 @@ function loadTab(t) {
       .catch((e) => toolsErr("用量加载失败：" + e.message));
   } else if (t === "worktree") {
     renderWt();
+  } else if (t === "providers") {
+    renderProviders();
   }
 }
 
@@ -83,6 +85,7 @@ function toolsShell() {
         '<button data-t="todos" class="' + (tools.tab === "todos" ? "on" : "") + '" onclick="toolsTab(\'todos\')">📋 待办<span id="todo-badge" class="cnt" style="display:none"></span></button>' +
         '<button data-t="usage" class="' + (tools.tab === "usage" ? "on" : "") + '" onclick="toolsTab(\'usage\')">📊 用量</button>' +
         '<button data-t="worktree" class="' + (tools.tab === "worktree" ? "on" : "") + '" onclick="toolsTab(\'worktree\')">🌳 Worktree</button>' +
+        '<button data-t="providers" class="' + (tools.tab === "providers" ? "on" : "") + '" onclick="toolsTab(\'providers\')">⚙️ Provider</button>' +
       '</div>' +
       '<span class="grow"></span>' +
       '<button onclick="loadTab(tools.tab)" title="重新拉取">↻</button>' +

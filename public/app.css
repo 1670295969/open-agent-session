@@ -2052,3 +2052,86 @@ button.primary:hover { background: var(--grad-accent); filter: brightness(1.08);
   }
 }
 
+
+/* ===================== 未关闭会话面板（opened.js） ===================== */
+/* ☰ 菜单项右侧的未关闭数徽标；越过暴涨阈值（.hot）转警示色 */
+#mainmenu .cnt {
+  display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px;
+  border-radius: var(--r-pill); background: var(--panel2); color: var(--dim);
+  font-size: 11px; font-weight: 700; text-align: center; line-height: 16px;
+}
+#mainmenu .cnt.hot { background: var(--danger); color: #fff; }
+
+#openedmodal {
+  position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 56;
+  display: none; align-items: center; justify-content: center; padding: 20px;
+}
+#openedmodal.show { display: flex; }
+.om-box {
+  width: min(760px, 100%); max-height: 88vh; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: 16px 18px; box-shadow: var(--sh-3, 0 18px 50px -12px rgba(0,0,0,.6));
+}
+.om-box h3 { font-size: 16px; color: var(--txt); margin-bottom: 2px; }
+.om-body { overflow: auto; margin-top: 8px; flex: 1; min-height: 120px; }
+.om-loading, .om-empty { padding: 24px 8px; text-align: center; color: var(--dim); font-size: 13.5px; }
+.om-empty { color: #6fce7f; }
+
+.om-stats {
+  position: sticky; top: 0; z-index: 1; font-size: 13px; color: var(--dim);
+  padding: 6px 2px 8px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.om-num { font-size: 18px; font-weight: 700; color: var(--txt); }
+.om-warn { margin-left: 10px; color: #f0a8ad; font-size: 12px; }
+
+.om-list { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; }
+.om-item {
+  display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 8px 11px;
+}
+.om-main { min-width: 0; flex: 1; }
+.om-title { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--txt); }
+.om-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.om-how {
+  flex: none; font-size: 10.5px; padding: 1px 7px; border-radius: var(--r-pill);
+  background: var(--sunk); color: var(--dim); border: 1px solid var(--line); cursor: help;
+}
+.om-meta { margin-top: 3px; font-size: 11.5px; color: var(--dim); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.om-acts { flex: none; display: flex; gap: 6px; }
+.om-acts button { font-size: 12.5px; padding: 4px 10px; }
+.om-kill { color: #f0a8ad; border-color: #7a3040; }
+.om-kill:hover { background: rgba(224,85,97,.14); }
+.om-takeover { color: var(--accent); border-color: var(--accent); }
+
+@media (max-width: 640px) {
+  .om-item { flex-direction: column; align-items: stretch; }
+  .om-acts { justify-content: flex-end; }
+}
+
+/* ---------- 线程管理（置顶/归档/小睡）：徽标 + 行内操作钮 + 弹层 ---------- */
+.badge.pin { background: transparent; border: 1px dashed #c9a24a; color: #c9a24a; font-weight: 500; padding: 0 5px; }
+.badge.snooze { background: transparent; border: 1px dashed #6b7fb0; color: #8fa2d0; font-weight: 500; padding: 0 5px; }
+.item .threadbtn {
+  flex-shrink: 0; display: none; padding: 4px 6px; line-height: 1;
+  background: transparent; border: 1px solid transparent; border-radius: 5px;
+  color: var(--dim); cursor: pointer; font-size: 13px;
+}
+.item:hover .threadbtn { display: block; }
+.item .threadbtn:hover { color: var(--accent); border-color: var(--accent); }
+@media (max-width: 640px) {
+  .item .threadbtn { display: block; width: 34px; height: 34px; padding: 6px; }
+}
+#threadpop {
+  position: fixed; z-index: 160; min-width: 168px;
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.45); padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+#threadpop button {
+  text-align: left; background: transparent; border: 0; border-radius: 6px;
+  color: var(--txt); font: inherit; font-size: 12.5px; padding: 7px 10px; cursor: pointer;
+}
+#threadpop button:hover { background: rgba(255,255,255,.07); }
+#threadpop .tp-sep { height: 1px; background: var(--line); margin: 3px 6px; }
