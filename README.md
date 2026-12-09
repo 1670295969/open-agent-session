@@ -1624,8 +1624,8 @@ T3 Code 的线程有 Settled / Working / Pinned / Snooze 四态；opensession「
 | POST | `/api/threads/pin` | `{file,on}` 置顶开关 |
 | POST | `/api/threads/archive` | `{file,until}`；`until>0` = Snooze 定时唤醒（epoch ms），0/缺省 = 无限期归档 |
 | POST | `/api/threads/unarchive` / `/api/threads/woken-clear` | 取消归档 / 清除唤醒回执（前端提示一次后调） |
-| GET | `/api/todos` / POST `/api/todos/toggle` | 跨会话待办清单 / 勾选状态（状态存 `todos.json`，条目每次重扫生成） |
-| GET | `/api/usage?days=` | token 用量矩阵（会话 usage 行 + 网关用量两路聚合，按 Agent × 按日） |
+| GET | `/api/todos` / POST `/api/todos/toggle` | 跨会话待办清单 / 勾选状态（状态存 `todos.json`，条目每次重扫生成；正文解析走 search 缓存 + 4 并发池，秒开） |
+| GET | `/api/usage?days=` | token 用量矩阵（会话 usage 行 + 网关用量两路聚合，按 Agent × 按日；文件级 (mtime,size) token 缓存与 cockpit 共用，启动 2s 后后台预热） |
 | GET | `/api/run/list` `/api/run/status?runId=` / POST `/api/run/attach` `/api/run/stop` | 回合注册表（`lib/embed/runs.js`）：列出进行中/刚结束的回合、查状态、按 `since` 断线续播（SSE）、显式终止 |
 | GET | `/api/worktree/status` / `/api/worktree/diff?path=` | worktree 总览（分支/脏状态/领先提交数/fan-out tag）/ 相对基线 diff |
 | GET | `/api/worktree/lifecycle` | 带清理判定的总览：`merged`（is-ancestor + cherry 兜底）/ `ahead` / `changed` / `activeAt` / `protected` |
@@ -1776,6 +1776,7 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
 - **pi --session**：cwd 必须与会话原目录一致，否则只打印提示不执行。
 - **占用拦截不能清输入框**：`sendEmbed` 在占用竞态下拒消息时，若沿用正常发送路径的「清空 textarea + 删草稿」，用户半截话直接蒸发。必须保留文本、写回 drafts，并 toast「已放回输入框」。同理 `drainQueue` 自动出队要先查占用再 splice——先出队再被拒等于丢话。
 - **嵌套弹窗的 z-index 要按「谁唤起谁」排**：`#dirmodal` 最初 11（只嵌在 `#modal` 9 之上），后来 Fan-out(55)、群聊(60) 也复用它，不改层级就会被宿主弹窗盖住——表现为「点了 📁 没反应」。复用型浮层（目录选择器、命令面板）应统一高于所有宿主弹窗。
+- **待办/用量首开 6s 的锅在「串行 + 无内容缓存」**：列表有缓存不代表点开就快——待办要逐会话 `loadMsgs`、用量要逐文件读 usage 行，原代码都是串行 for，394MB 全卡在磁盘等待。改法见 DESIGN §3.14：文件级 (mtime,size) 缓存 + 4 并发池 + 启动预热。**预热坑**：`scanTodos({limit:1})` 只解析头部几个会话就 break，等于没预热，重启后首查仍 12s；预热必须跑默认全量、丢弃结果。
 - **前端不再内嵌在 Node 模板字符串里**：拆分后 HTML/CSS/JS 是独立文件，不存在模板转义问题。
 - **列表按钮不要用内联 `onclick` 拼路径**：会话路径含中文、括号、单引号时会打断属性。
   `delbtn` 改成 DOM API + `addEventListener` 绑定（实测 `SP_TEST_(3).jsonl` 这类括号路径能正常删）。

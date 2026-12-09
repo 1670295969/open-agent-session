@@ -179,6 +179,12 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **方案**：`openDirPicker(inputId)` 接受目标输入框 id，`dirState.target` 记住回填目标，`dirPickCurrent` 按 target 回填并派发 input/change 事件（兼容 new-cwd 的历史下拉与实时解析提示）。三处宿主各放一个 `.cwd-browse-btn`（原 `#cwd-browse-btn` 的 id 选择器升级为 class，样式共用）。层级：`#dirmodal` 从 11 提到 70——它现在会从 `#fanmodal`(55)/`#roommodal`(60) 内部唤起，必须压过宿主弹窗，但仍低于 toast(99)/命令面板(120)。
 - **取舍**：不引入浏览器原生 `<input type="file" webkitdirectory>`——它只能拿到 File 列表拿不到目录绝对路径，且各浏览器行为不一；自研浏览器的路径归一与后端校验同源，「选择器里看到什么，填进去就是什么」。不做每宿主各挂一个 modal 的方案：单例 `#dirmodal` + target 指针最省，代价是同一时刻只能有一个选择器在开（可接受，弹窗本身就是互斥场景）。
 
+### 3.14 待办/用量秒开：内容级缓存 + 并发池 + 启动预热（`todos.js` / `usage.js`）
+
+- **背景**：BOSS 实报增强面板的待办、用量每次要转好几秒。实测 `/api/todos` 冷扫 6.6s、`/api/usage` 6.0s。根因：会话列表有 5s 缓存 + keep-warm，但**内容级**解析没有——待办逐会话 `loadMsgs`（正文解析）、用量逐文件 `tokensFromFile`（读 jsonl 找 usage 行），且两者都是**串行 for 循环**，394MB 会话文件一遍扫下来全卡在 IO 等待上。
+- **方案**：三层叠加。① usage.js 新增 `fileTokens(s)` 文件级缓存（key=file，mtime+size 命中即零 IO），与 search/cockpit 的缓存约定同源；cockpit 的 `fileStat` 改调 `fileTokens`——指挥看板扫过的文件用量页直接白拿，反之亦然。② 两个聚合都改成 4 并发 worker 池（与 cockpit 卡片 IO 同套路：纯串行被磁盘延迟支配，并发 4 是实测甜点，再高对小文件也没增益）。③ 服务启动 2s 后后台跑一遍 `usageSummary` + `scanTodos`（结果丢弃只留缓存，unref 不阻塞退出）——重启后用户点开也已是热的。效果：todos 6.6s→0.02~0.16s、usage 6.0s→0.05s（重启预热后首查）。
+- **取舍**：预热用默认参数跑**全量**而非 limit=1——limit 只解析头部几个会话就停，预热不到其余文件（首版踩了这个坑，重启后首查仍 12s）。`scanTodos` 的提前停止从「按条数 break 出串行循环」改为 worker 里查 `seen >= limit*3` 就不再领新任务——并发下没有天然的"中途退出"点。缓存不做落盘持久化：进程重启扫一遍不到 4s（并发后），不值得为省这 4s 引入序列化失效逻辑。
+
 ## 4. 数据文件布局
 
 全部在 `~/.config/opensession/`（`OPENSESSION_HOME` 无关，跟随 `$HOME`）：

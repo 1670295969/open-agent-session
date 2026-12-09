@@ -65,6 +65,16 @@ server.once("listening", () => {
   // 缓存预热 + 后台保活：让首屏点开即秒出（配合前端 SWR，列表数据已在内存）。
   // 定时器 unref，不阻止进程退出；失败静默，首个真实请求自会兜底重扫。
   try { require("./lib/sessions").startKeepWarm(); } catch {}
+  // 待办/用量内容级预热：列表虽热，但正文解析（search CACHE）与 token 统计
+  // （usage 文件缓存）是懒加载的，重启后首开仍要全量扫 3s+。这里起服务 2s 后
+  // 后台跑一遍两个聚合（结果丢弃，只留缓存），用户点开即命中。一次性、unref、失败静默。
+  // 用默认 limit 跑全量：limit=1 只会解析前几个会话就停，预热不到其余文件。
+  setTimeout(() => {
+    Promise.all([
+      require("./lib/usage").usageSummary({}).catch(() => {}),
+      require("./lib/todos").scanTodos({}).catch(() => {}),
+    ]);
+  }, 2000).unref?.();
   // worktree 自动清理巡检（settings.json 的 wtPrune 开关，默认关闭；定时器 unref）
   try { require("./lib/worktree").schedulePrune(); } catch {}
   openBrowser();
