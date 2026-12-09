@@ -8,7 +8,10 @@
  * 关闭分派（按行的 how 置信度）：
  *   - cmdline / lsof / bare / cwd → 外部进程：
  *       有 file（识别到具体会话）→ POST /api/session/close（lsof 路线连同页面内回合一起停）
- *       无 file（daemon/识别不到）→ POST /api/session/kill-pid（按 pid 直杀，前端须确认）
+ *       无 file（识别不到）→ POST /api/session/kill-pid（按 pid 直杀，前端须确认）
+ *   - daemon → VSCode 插件 app-server 守护，一行 = 它锁住的一个会话（后端按
+ *       thread-writer-locks 锁文件展开）。关闭走 kill-pid 直杀守护（杀一次释放
+ *       它全部锁），接管同样先杀守护再本页打开。
  *   - self → 本页面体系（可能另一设备）在跑的 embedded 回合：POST /api/run/stop {runId}
  *
  * 顶栏 ☰ 菜单入口带未关闭数徽标：boot 拉一次 + 60s 轮询（document.hidden 跳过），
@@ -99,7 +102,7 @@ const HOW_TAG = {
   lsof: ["持有文件锁", "进程打开着该会话文件（lsof 实测）"],
   cwd: ["疑似", "裸交互进程：工作目录 + 会话出生时间窗推断，非百分百确定"],
   bare: ["疑似", "裸交互进程：未能对应到具体会话文件"],
-  daemon: ["后台服务", "agent 常驻守护进程（如 VSCode 插件宿主），不专属某个会话"],
+  daemon: ["后台服务", "agent 常驻守护进程（如 VSCode Codex 插件宿主 app-server）"],
   self: ["本页面", "本页面体系（可能另一台设备）正在跑的回合"],
 };
 
@@ -128,7 +131,12 @@ function renderOpened() {
 }
 
 function omRow(it, i) {
-  const tag = HOW_TAG[it.how] || [it.how, ""];
+  let tag = HOW_TAG[it.how] || [it.how, ""];
+  // daemon 锁展开行常并入 cwd/cmdline 行（rank 更高）——加「插件锁定」标记，
+  // 否则用户看不出这行背后还有 VSCode app-server 持锁（接管必须先杀守护）。
+  if (it.lockedByDaemon) {
+    tag = [tag[0] + " 🔒插件锁定", (tag[1] ? tag[1] + "；" : "") + "VSCode Codex 插件的后台服务正持有该会话写锁，接管会先结束该服务"];
+  }
   const badge = it.tool
     ? '<span class="badge b-' + escAttr(it.tool) + '">' + esc(TOOL_LABELS[it.tool] || it.tool) + "</span>"
     : "";
@@ -205,7 +213,10 @@ async function doOmKill(it, who) {
       if (stuck.length) msg += "；杀不掉: " + stuck.map((k) => k.pid).join("、");
       toast(msg);
     } else {
-      // daemon / 认不到会话文件 → 只能按 pid 直杀
+      // daemon / 认不到会话文件 → 按 pid 直杀。daemon 行现已带具体会话 file（锁展开），
+      // 但它代表的是常驻 app-server 进程本身——杀守护进程才能一次性释放它持有的全部写锁；
+      // close 路线的 killHolders 虽也能经锁文件命中同一 pid，但会连带停掉该会话的页面内回合，
+      // 语义不对（守护进程不是本会话独占），故仍走 kill-pid 直杀守护。
       r = await (await fetch("/api/session/kill-pid", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pid: it.pid, tool: it.tool }),

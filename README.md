@@ -23,9 +23,9 @@
 | 页面内恢复 / 新建 | 不弹终端，SSE 流式续聊；回合与连接解耦，断线不杀 agent、重连按 seq 续播；早期 created 秒级切页 + 切走现场挂回 + 输入草稿/排队跨切换与刷新保留 | `lib/embed/`（含 `runs.js`） |
 | 终端恢复 / 新建 | 拉起系统终端执行各家 resume / new 命令 | `lib/terminal*.js` |
 | 会话移交 | 把任意会话压缩成自包含交接简报，跨工具续接 | `lib/handoff.js` |
-| 占用检测 + 分身 | resume 前查同类进程是否持有会话文件；被占时引导 fork 分身继续 | `lib/occupancy.js` |
+| 占用检测 + 分身 | resume 前查同类进程是否持有会话文件或写锁（codex 认 thread-writer-locks）；被占时引导 fork 分身继续 | `lib/occupancy.js` |
 | 关闭接管 | 会话关闭时一键「在其他 Agent / 群组里恢复」 | `lib/api/run.js`、`public/js/embed.js` |
-| 未关闭会话统计 | ps/lsof/cwd 三路反扫「页面外还开着」的 agent 进程，逐条关闭防暴涨 | `lib/occupancy.js`、`public/js/opened.js` |
+| 未关闭会话统计 | ps/lsof/cwd 三路反扫「页面外还开着」的 agent 进程（含插件后台服务锁），逐条关闭防暴涨 | `lib/occupancy.js`、`public/js/opened.js` |
 | 指挥看板 | 多会话卡片一屏指挥：运行状态 / 最近动作 / git / tokens 四层密度 | `lib/api/cockpit.js`、`public/js/cockpit.js` |
 | 线程管理 | 会话置顶 📌 / 归档 🌙 / Snooze 定时唤醒（借鉴 T3 Code 线程管理） | `lib/threadmeta.js`、`public/js/threads.js` |
 | Provider 配置 | 每个 CLI 的 bin / 附加参数 / 环境变量 / shadow home 多账号（借鉴 T3 Code） | `lib/providers.js`、`public/js/providers.js` |
@@ -372,7 +372,7 @@ opensession/
 │   ├── models.js               模型 / 思考强度目录（10 分钟缓存）
 │   ├── exporter.js             Markdown 导出
 │   ├── handoff.js              会话移交：任意会话 → 自包含交接简报（跨工具续接）
-│   ├── occupancy.js            resume 前占用检测（lsof 查同类进程持有会话文件）+ 未关闭会话三路反扫（ps/lsof/cwd）
+│   ├── occupancy.js            resume 前占用检测（lsof 查会话文件/写锁句柄）+ 未关闭会话三路反扫（ps/lsof/cwd，含插件锁展开）
 │   ├── threadmeta.js           线程元数据：置顶 / 归档 / Snooze 定时唤醒（threads.json，文件是真相源，只存注解）
 │   ├── providers.js            Provider CLI 配置：bin/args/env + shadow home 多账号（两处消费点：embed spawn / terminal cmd）
 │   ├── board.js                全局共享记忆库（黑板）：跨房间 KV，seq 水位增量投喂
@@ -830,7 +830,12 @@ zstd -dc f                                     // 143768 B → 718562 B（正确
 读顶层 `model_provider`，找到那家的 `base_url`，然后
 
 - 指向本网关（`127.0.0.1:8347`）或 magpie（`:3425`）→ 列 `<provider>/<model>` 与 `group/<name>`；
-- 直连某家上游 → 只列**那一家**的裸模型名（`-m` 只吃裸名，列别家的也跑不通）。
+- 直连某家上游 → 列**当前这家**的裸模型名（`-m` 直接能跑），再追加一批
+  `native/<providerKey>/<model>`（2026-12-09）——providerKey 是 `config.toml` 的
+  `[model_providers.X]` 段名，`adapters/codex.js build()` 把它翻译成
+  `-c model_provider=X -m Y` 逐次覆盖供应商，**不动用户全局配置就能这一次用别家模型**
+  （实测 codex exec / exec resume 都吃 `-c`，端到端跑通）。模型清单按该家 base_url
+  反查网关池取；指向本网关/magpie 的段跳过（避免和网关寻址串义），网关已停用的家不列。
 
 **2. 选完又回「默认」——数据被重置。**
 
@@ -1447,8 +1452,9 @@ liveCards 保住了「已发出去、正在生成」的回合，但**还没发�
 resume 之前先确认没有**同类 agent 进程**还持有这个会话文件（`lib/occupancy.js`）。背景实测：会话在 VSCode Codex 插件里开着时 app-server 对 rollout 文件持有句柄，页面内 resume 进程能起但审批被非交互模式直接 reject，新消息不落盘——用户看到「发了消息但对话不显示」。
 
 - 检测手段 `lsof -F pc -- <file>`；**误报控制**：只认命令行名包含当前工具名的进程（codex 会话只被 codex 类进程挡），`tail -f` / 编辑器缓冲不算占用。
+- 🔴 **codex 真正的互斥单位不是 rollout 文件**（2026-12-09 修正）：是 `~/.codex/thread-writer-locks/<uuid>.lock`（flock）。VSCode 插件的 app-server 守护**只持锁文件、不持 rollout 句柄**（codex 追加即关 rollout），只 lsof rollout 会漏判——opensession 报「没占用」，codex TUI 自己却弹 "This conversation is open in another app"。`fileHolders()` 对 codex 会话把 rollout + 锁文件一起探测（`codexLockFile()` 从文件名尾取 uuid 映射锁路径）。
 - Windows 无可用 lsof 等价物 → 返回空表示「无法检测」，静默放行——误报阻塞比漏报更糟。
-- 被占用时引导 **fork 分身**：从当前文件分叉一份新会话继续，原会话不受影响。
+- 被占用时引导 **fork 分身**：从当前文件分叉一份新会话继续，原会话不受影响。占用者是 app-server 守护时提示单独说明：杀守护可释放锁，但 VSCode 插件会自动重启它（重启后不再锁本会话），根治要在 VSCode 里关掉对应会话标签。
 
 ## 关闭原会话一键接管（2026-12-08）
 
@@ -1459,8 +1465,10 @@ resume 之前先确认没有**同类 agent 进程**还持有这个会话文件�
 agent CLI 在页面外（终端、IDE 插件）开着的会话进程不会随页面关闭而死，日积月累导致「未关闭会话暴涨」（占内存、锁文件、resume 冲突）。`lib/occupancy.js` 的 `listOpenedSessions()` 三路反扫出一张「还开着」清单：
 
 - **ps 命令行**：`ps -eo pid,args` 匹配各家 CLI 的 `resume`/交互进程特征；
-- **lsof fd**：`lsof -F pc` 找持有会话文件的进程（覆盖命令行特征认不出的插件进程）；
+- **lsof fd**：`lsof -F pcn +D <dir>` 找持有会话文件的进程（覆盖命令行特征认不出的插件进程）。🔴 递归**必须用 `+D`**——`lsof -- <目录>` 只匹配目录本身、不递归（实测退出码 1 空输出），早期版本误用 `--` 导致这一路信号一直全漏；多 `+D` 时**任一目录无命中 lsof 就整体退出码 1**，execFileSync 抛错但命中数据在 `e.stdout` 里，必须捡回来，不能当「无结果」丢掉。
 - **cwd 时间窗**：进程工作目录 + 启动时间粗筛兜底（标 `how:"cwd"`，置信度最低，直杀前必须确认）。
+
+**daemon 锁展开（2026-12-09）**：codex app-server 守护（VSCode 插件宿主）可同时持多把 `thread-writer-locks/<uuid>.lock`——lsof 解析时逐把收集 uuid，关联阶段把 daemon 展开成**每把锁一行**（该行 = 守护正锁住的那个具体会话），面板才能逐个接管/关闭；展开行并入更高置信行时保留 `lockedByDaemon:true` 标记（前端加「🔒插件锁定」角标）。关闭 daemon 行走 kill-pid 直杀守护（杀一次释放它全部锁），不走 close——close 会连带停掉该会话的页面内回合，而守护不是本会话独占的。
 
 每行 `{tool, pid, file?, how}`；`file` 识别到具体会话的走行级关闭，认不到的（daemon 之类）按 pid 直杀（`POST /api/session/kill-pid`，前端二次确认）。页面内回合（`how:"self"`）不混进来——那是 `/api/run/list` 的职责，面板合并展示为「本页面体系」。入口：☰ 菜单带未关闭数徽标（boot 拉一次 + 60s 轮询，`document.hidden` 跳过；短 TTL 缓存防统计接口被打爆）。
 
@@ -1570,7 +1578,7 @@ T3 Code 的线程有 Settled / Working / Pinned / Snooze 四态；opensession「
 | POST | `/gw/v1/chat/completions`<br>`/gw/v1/responses`<br>`/gw/v1/messages` | 网关转发入口（未启用时 503） |
 | GET | `/api/browse?path=` | 列子目录（目录选择器用，`lib/cwd.js browseDir`，规则与新建会话一致） |
 | GET | `/api/handoff?file=&tool=&turns=` | 会话移交简报（自包含纯文本，跨工具续接用） |
-| GET | `/api/session/holders?file=&tool=` | resume 前占用检测（lsof，返回持有该文件的同类进程；无法检测的平台返回空） |
+| GET | `/api/session/holders?file=&tool=` | resume 前占用检测（lsof 查会话文件+codex 写锁，返回持有进程；无法检测的平台返回空） |
 | GET | `/api/session/opened` | 未关闭会话清单（ps/lsof/cwd 三路反扫 + 页面内回合合并，每行 `{tool,pid,file?,how}`，短 TTL 缓存） |
 | POST | `/api/session/kill-pid` | 按 pid 直杀识别不到会话的进程（前端须二次确认） |
 | POST | `/api/session/close` | 页面内会话关闭钩子（前端据此弹「接管 / 群组恢复」引导） |

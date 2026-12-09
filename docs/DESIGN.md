@@ -129,6 +129,14 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 
 - resume 前 `lsof -F pc` 查同类进程句柄，只认「命令行名含当前工具名」的进程（tail/编辑器不算）；Windows 无 lsof 等价物 → 返回「无法检测」静默放行（误报阻塞比漏报更糟）。
 - 移交简报是自包含纯文本（最近 12 轮 × 900 字 + 文件清单），跨工具续接不依赖对方能读源文件。
+- **codex 的互斥单位是锁文件不是 rollout**（`lib/occupancy.js` `codexLockFile()`）。背景：页内会话明明关了，Codex TUI 仍提示 "This conversation is open in another app"——真正持锁的是 VSCode Codex 插件的后台服务 `codex app-server --managed-daemon`，它对每个在 IDE 里开过的会话持有 `~/.codex/thread-writer-locks/<uuid>.lock`（flock），而 rollout 文件句柄可能同时开着也可能不开，只 lsof rollout 必然漏判。方案：rollout 文件名尾段 uuid 直接映射锁路径，`fileHolders()` 同时探测 `[rollout, lock]` 两个目标；「未关闭会话」扫描在会话目录之外追加 `thread-writer-locks/` 根，daemon 进程按锁逐把展开成行并入更高置信行（`lockedByDaemon` 标记 + pids 归并）。取舍：接管 daemon 行走 `kill-pid` 直杀守护（一次释放它全部锁）而不是 `close`——close 语义是「停页面内回合」，会连带误停正在跑的 embed run，而插件杀了会自动重启并重新拿锁，所以面板文案同时给出根治路径（去 VSCode 关对应会话标签）。
+- **lsof 探测的两个实测坑**：① `lsof -- <dir>` 不递归目录（4.95 实测空输出），递归必须 `+D <dir>`（~0.9s/次，可接受）；② 多个 `+D` 时只要任一目录无打开文件，lsof 整体退出码 1、`execFileSync` 抛错——但其它目录的命中全在 `e.stdout` 里，必须 `status===1` 时捡回 stdout 继续 parse，否则常态下（总有空目录）整段信号静默丢失。
+
+### 3.8a codex 直连下的跨供应商点名（`native/<provider>/<model>`）
+
+- **背景**：codex 不走网关（直连 `~/.codex/config.toml`）时，下拉只能列当前 `model_provider` 一家的模型；用户想「不动全局配置、这一次用别家」。
+- **方案**：`lib/models.js` 直连分支扫 config 里所有 `[model_providers.X]` 段，额外产出 `native/<X>/<model>` 选项；`lib/embed/adapters/codex.js build()` 解析前缀翻译成 `-c model_provider=X -m <model>`（exec / resume 均实测吃 `-c`）。`-c` 是逐次覆盖，config.toml 一个字节不动。跳过规则：当前家（已列裸名）、base 指向本网关或 :3425 的段（避免与网关寻址串义）、网关池中 `enabled:false` 的家（native 也跑不通）；未进池的家兜底列顶层 `model=` 一个选项标「原生(未登记)」。
+- **取舍**：放弃路线一「把 codex 指到网关」（要改全局配置、且网关得替别家做转发）与路线三「shadow home 换账号」（适合整组切换，不适合单次点名）；`native/` 前缀只存在于 opensession 的下拉值里，CLI 层永远收到的是标准 `-c` 参数，复制命令到终端可复现。
 
 ### 3.9 视觉重设计 v2：令牌驱动 + 末尾追加覆盖
 
