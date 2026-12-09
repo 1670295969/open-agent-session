@@ -93,6 +93,14 @@ log "PATH 已补全用户目录"
 log "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-<none>} DBUS=${DBUS_SESSION_BUS_ADDRESS:-<none>}"
 
 # ---------- 3) 起服务 ----------
+# ---------- 2.8) 堆上限 ----------
+# 实测（2026-12-09）：node 默认堆上限按机器内存给到 GB 级，V8 预热全量扫描时
+# 把堆撑到 1GB+ 后 GC 并不主动还内存给 OS，稳态 RSS 停在 ~175MB。
+# 显式压到 384MB（缓存稳态需求 ~123MB，余量 3 倍）：堆越界前 V8 会先做
+# 完整 GC 回收流式解析的临时对象，内存曲线回到真实工作集。
+: "${NODE_OPTIONS:=}"
+export NODE_OPTIONS="$NODE_OPTIONS --max-old-space-size=384"
+
 export OPENSESSION_NO_BROWSER="${OPENSESSION_NO_BROWSER:-1}"
 export OPENSESSION_PORT="${OPENSESSION_PORT:-8347}"
 

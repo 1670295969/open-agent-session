@@ -146,11 +146,13 @@ systemctl --user stop opensession       # 停
 journalctl --user -u opensession -f     # 跟日志
 ```
 
-**服务入口是 `bin/opensession-service` 而不是直接写 node**，原因有两个：
+**服务入口是 `bin/opensession-service` 而不是直接写 node**，原因有三个：
 
 1. node 路径含版本号（`.../versions/22.22.2/bin/node`），WorkBuddy 升级后旧路径消失，
    unit 会 ExecStart 失败。wrapper 里按「显式指定 → 任意 managed 版本 → PATH」顺序探测。
 2. `DISPLAY` / `XAUTHORITY` 在 X11 / Wayland / 换 DM 下都不一样，写死进 unit 换环境即挂。
+3. wrapper 里设 `NODE_OPTIONS=--max-old-space-size=384` 压 V8 堆上限（见 DESIGN §3.15），
+   unit 直接写 node 就漏了这层，重启预热会把堆撑到 1GB+ 不还 OS。
 
 两个 wrapper 都会被复制到 `~/.local/bin` 供全局调用，所以**不能写死项目路径**：安装时把项目
 目录记进 `~/.config/opensession/appdir`，脚本按「`OPENSESSION_HOME` → 自身相对位置 → 该记录」
@@ -349,7 +351,7 @@ opensession/
 ├── lib/
 │   ├── config.js               常量（端口、缓存时长、超时、注入前缀）
 │   ├── platform.js             平台差异层：命令定位（PATHEXT）、.cmd 转发、开 URL
-│   ├── utils.js                通用工具（walk / readLines / 文本提取 / 标题清洗）
+│   ├── utils.js                通用工具（walk / readLines / forEachLine 流式逐行 / 文本提取 / 标题清洗）
 │   ├── cwd.js                  工作目录归一化（`~` / 相对路径 / 尾斜杠）+ 存在性校验
 │   ├── static.js               静态资源服务（public/ 下的 html、css、js，ETag 304 协商）
 │   ├── router.js               HTTP 路由总入口（按域分发到 api/*，见「HTTP 接口」）
@@ -1777,6 +1779,7 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
 - **占用拦截不能清输入框**：`sendEmbed` 在占用竞态下拒消息时，若沿用正常发送路径的「清空 textarea + 删草稿」，用户半截话直接蒸发。必须保留文本、写回 drafts，并 toast「已放回输入框」。同理 `drainQueue` 自动出队要先查占用再 splice——先出队再被拒等于丢话。
 - **嵌套弹窗的 z-index 要按「谁唤起谁」排**：`#dirmodal` 最初 11（只嵌在 `#modal` 9 之上），后来 Fan-out(55)、群聊(60) 也复用它，不改层级就会被宿主弹窗盖住——表现为「点了 📁 没反应」。复用型浮层（目录选择器、命令面板）应统一高于所有宿主弹窗。
 - **待办/用量首开 6s 的锅在「串行 + 无内容缓存」**：列表有缓存不代表点开就快——待办要逐会话 `loadMsgs`、用量要逐文件读 usage 行，原代码都是串行 for，394MB 全卡在磁盘等待。改法见 DESIGN §3.14：文件级 (mtime,size) 缓存 + 4 并发池 + 启动预热。**预热坑**：`scanTodos({limit:1})` 只解析头部几个会话就 break，等于没预热，重启后首查仍 12s；预热必须跑默认全量、丢弃结果。
+- **常驻内存别盯着缓存砍，先看整文件行数组**：稳态 RSS 175MB、重启瞬间 VmHWM 冲到 1.2GB。缓存（search 400 条 / token 500 条）存的是解析后正文，实测全部才 3.2M 字符——是正向投资，砍它只会变慢。真正失控的是 `readLines` 把整个 jsonl（单文件最大 99MB）**整行数组**攒进内存再解析，「行数组 + 每行 JSON」双份驻留；叠加预热 `Promise.all([usage,todos])` = 同一刻 8 个大文件并发，堆被撑高后 V8 不主动还 OS。改法见 DESIGN §3.15：流式 `forEachLine`（parseSession/tokensFromFile 逐行不攒数组）+ 预热改串行 `.then()` + wrapper `--max-old-space-size=384`。实测峰值 1.2GB→207MB、稳态 175MB→142MB，接口仍秒开。
 - **前端不再内嵌在 Node 模板字符串里**：拆分后 HTML/CSS/JS 是独立文件，不存在模板转义问题。
 - **列表按钮不要用内联 `onclick` 拼路径**：会话路径含中文、括号、单引号时会打断属性。
   `delbtn` 改成 DOM API + `addEventListener` 绑定（实测 `SP_TEST_(3).jsonl` 这类括号路径能正常删）。

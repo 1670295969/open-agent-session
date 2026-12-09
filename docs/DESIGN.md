@@ -185,6 +185,13 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **方案**：三层叠加。① usage.js 新增 `fileTokens(s)` 文件级缓存（key=file，mtime+size 命中即零 IO），与 search/cockpit 的缓存约定同源；cockpit 的 `fileStat` 改调 `fileTokens`——指挥看板扫过的文件用量页直接白拿，反之亦然。② 两个聚合都改成 4 并发 worker 池（与 cockpit 卡片 IO 同套路：纯串行被磁盘延迟支配，并发 4 是实测甜点，再高对小文件也没增益）。③ 服务启动 2s 后后台跑一遍 `usageSummary` + `scanTodos`（结果丢弃只留缓存，unref 不阻塞退出）——重启后用户点开也已是热的。效果：todos 6.6s→0.02~0.16s、usage 6.0s→0.05s（重启预热后首查）。
 - **取舍**：预热用默认参数跑**全量**而非 limit=1——limit 只解析头部几个会话就停，预热不到其余文件（首版踩了这个坑，重启后首查仍 12s）。`scanTodos` 的提前停止从「按条数 break 出串行循环」改为 worker 里查 `seen >= limit*3` 就不再领新任务——并发下没有天然的"中途退出"点。缓存不做落盘持久化：进程重启扫一遍不到 4s（并发后），不值得为省这 4s 引入序列化失效逻辑。
 
+### 3.15 内存压峰：流式逐行解析 + 预热串行 + V8 堆上限（`utils.js` / `parsers` / `usage.js` / wrapper）
+
+- **背景**：§3.14 让接口秒开了，但 BOSS 追问「为什么常驻 175MB、重启瞬间冲到 1.2GB」。拆 cgroup 内存：真实工作集只有 ~123MB（缓存稳态需求），其余是文件页缓存（可回收）+ V8 堆。**峰值 1.2GB 的元凶有两个叠加**：① `readLines` 把整个 jsonl 的**行字符串数组**一次性攒进内存再返回——单个会话最大 99MB，`parseSession` / `tokensFromFile` 全量解析时「行数组 + 每行 JSON 对象」双份驻留；② 启动预热用 `Promise.all([usage, todos])`，两个聚合各有 4 并发池，等于同一刻 8 个大 jsonl 同时在解析，堆被瞬时撑高。V8 一旦扩堆，GC 并不主动把内存还给 OS，于是稳态 RSS 也停在高位下不来。
+- **方案**：① utils.js 新增 `forEachLine(file, cb)`——流式逐行回调、**不攒行数组**，每行处理完立即可被 GC 回收；`parseSession`（jsonl 分支）与 `tokensFromFile` 改走它，`readLines` 重写成基于 `forEachLine` 的薄封装（保留给只需头部 N 行的 scanners / cockpit 头扫），`maxLines` 截断语义用回调返回 `false` 提前中止。② 预热的两个聚合从 `Promise.all` 并发改成 `.then()` **串行**——同一时刻只有一批 4 文件在飞。③ wrapper `bin/opensession-service` 设 `NODE_OPTIONS=--max-old-space-size=384`（缓存稳态 ~123MB，3 倍余量）：堆逼近上限时 V8 会先完整 GC 回收流式解析的临时对象，把内存曲线压回真实工作集。
+- **效果**（重启实测）：VmHWM 峰值 **1.2GB→207MB**、稳态 VmRSS **175MB→142MB**；todos/usage 首开仍 0.15~0.28s，search 首扫 1.09s、二次 0.029s（命中率不变），sessions 0.018s，数据全对（usage 三 agent 总量、todos 26 条、search 8 结果），Playwright 打开大会话 0 报错。
+- **取舍**：① **不砍缓存容量**（search MAX_CACHE=400、token MAX=500）——它们存的是解析后的 msgs 对象，实测全部会话正文才 3.2M 字符、堆占用远低于行数组的瞬时峰值，是「空间换时间」的正向投资；真正失控的是**整文件行数组**这种一次性垃圾，流式化才是对症。② 堆上限设 384MB 而非更小——预热全量时仍要装得下并发 4 文件的临时对象 + 累积缓存，压太狠会触发频繁 GC 甚至 OOM。③ 流式化后 `parseSession` 不再能拿到"总行数"元数据（原 `lines.length`）——实测无消费方依赖，若将来需要可另计数。④ dsh（zstd 多帧）与 hermes（整份 JSON）仍走 `readFileSync`：前者非普通文本、后者本就整读，且 cockpit 侧 dsh 有 6MB 解压上限兜底，不改。
+
 ## 4. 数据文件布局
 
 全部在 `~/.config/opensession/`（`OPENSESSION_HOME` 无关，跟随 `$HOME`）：
