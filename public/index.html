@@ -170,7 +170,7 @@ if ("serviceWorker" in navigator) {
         <button data-m="mention">点名 · 仅 @ 到的成员应答</button>
       </div>
     </div>
-    <div class="rrow"><label>工作目录</label><input id="rm-cwd" placeholder="~（各 agent 进程的工作目录）"></div>
+    <div class="rrow"><label>工作目录</label><div class="cwd-line"><input id="rm-cwd" placeholder="~（各 agent 进程的工作目录）"><button type="button" class="cwd-browse-btn" title="从文件夹选择" onclick="openDirPicker('rm-cwd')">📁</button></div></div>
     <div class="rrow"><label></label><label class="rchk"><input type="checkbox" id="rm-board"> 🔗 接通全局共享记忆库（成员互相借鉴长期结论，回复里 <code>&lt;mem&gt;</code> 标注入库）</label></div>
     <div id="rm-members"></div>
     <button id="rm-addm" onclick="addMemberRow()">＋ 加成员</button>
@@ -233,7 +233,7 @@ if ("serviceWorker" in navigator) {
     <label>工作目录</label>
     <div class="cwd-line">
       <input id="new-cwd" list="cwds" placeholder="例如 ~ 或 /home/alice/work/myproject" spellcheck="false">
-      <button type="button" id="cwd-browse-btn" title="从文件夹选择" onclick="openDirPicker()">📁</button>
+      <button type="button" class="cwd-browse-btn" id="cwd-browse-btn" title="从文件夹选择" onclick="openDirPicker()">📁</button>
     </div>
     <div id="new-cwd-tip" class="cwd-tip"></div>
     <datalist id="cwds"></datalist>

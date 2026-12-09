@@ -1649,10 +1649,12 @@ button.danger:disabled { opacity: .55; cursor: default; }
   font-size: 11.5px; color: var(--dim);
 }
 
-/* ---------- 文件夹选择器（新建会话 · 📁） ---------- */
+/* ---------- 文件夹选择器（新建会话 / Fan-out / 新建群聊 · 📁） ----------
+   z-index 抬到 70：它现在会从 #fanmodal(55) / #roommodal(60) 内部唤起，
+   必须压在这两个宿主弹窗之上；仍在 toast(99) / 命令面板(120) 之下。 */
 #dirmodal {
   position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: none;
-  align-items: center; justify-content: center; z-index: 11;
+  align-items: center; justify-content: center; z-index: 70;
 }
 #dirmodal.show { display: flex; }
 #dirmodal .box {
@@ -1691,14 +1693,18 @@ button.danger:disabled { opacity: .55; cursor: default; }
 /* 工作目录输入框 + 📁 按钮同一行 */
 .cwd-line { display: flex; gap: 8px; }
 .cwd-line input { flex: 1; }
-#cwd-browse-btn {
+.cwd-browse-btn {
   background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
-  padding: 0 12px; font-size: 15px; cursor: pointer;
+  padding: 0 12px; font-size: 15px; cursor: pointer; flex-shrink: 0;
 }
-#cwd-browse-btn:hover { border-color: var(--accent); }
+.cwd-browse-btn:hover { border-color: var(--accent); }
 
 /* 覆盖 #modal input 的 width:100%，否则会撑破 .cwd-line 的 flex 布局 */
 .cwd-line input { width: auto; min-width: 0; }
+/* 群聊弹窗 .rrow 本身是 flex：.cwd-line 要占满 label 之后的剩余宽度 */
+.rrow .cwd-line { flex: 1; min-width: 0; }
+/* Fan-out 弹窗 .fm-in 是 width:100%：同样让位给 flex */
+.cwd-line .fm-in { width: auto; }
 
 /* ============================================================================
    手机适配补丁二（2026-12-05）

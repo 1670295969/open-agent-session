@@ -286,7 +286,8 @@ function fanOpen() {
     '<div class="fm-box"><h3>⚡ Fan-out 并行对比</h3>' +
     '<div class="ho-sub">同一需求同时派多个 agent，各占一个隔离 worktree 独立执行，跑完并排 diff 挑最好的回流。</div>' +
     '<label class="fm-lb">工作目录（git 仓库）</label>' +
-    '<input id="fan-cwd" class="fm-in" value="' + escAttr(s && s.cwd || "") + '">' +
+    '<div class="cwd-line"><input id="fan-cwd" class="fm-in" value="' + escAttr(s && s.cwd || "") + '">' +
+    '<button type="button" class="cwd-browse-btn" title="从文件夹选择" onclick="openDirPicker(\'fan-cwd\')">📁</button></div>' +
     '<label class="fm-lb">需求（自动带上当前会话的交接简报，让各家 agent 无缝续接）</label>' +
     '<textarea id="fan-msg" class="fm-ta" rows="5" placeholder="例：修复列表滚动卡顿，保持现有 API 不变"></textarea>' +
     '<label class="fm-lb">目标 agent</label>' +

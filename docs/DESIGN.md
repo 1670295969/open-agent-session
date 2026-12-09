@@ -47,7 +47,7 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
   js/list|chat|search|del|peek|embed|newmodal|outline 主视图
   js/roomchat.js 群聊+对等面板  js/wt.js worktree  js/gateway.js 网关
   js/threads.js 线程注解菜单  js/providers.js Provider 配置页签  js/opened.js 未关闭面板  js/cockpit.js 看板
-  js/palette.js Ctrl+K  js/navstack.js 手机导航栈  js/dirpicker.js 目录选择器
+  js/palette.js Ctrl+K  js/navstack.js 手机导航栈  js/dirpicker.js 目录选择器（三入口复用）
 ```
 
 **分域原则**：router 的链条顺序 = 调用频率，无功能耦合。每个 api 文件返回 `false` 表示「不是我的路由」，交给下一个域。
@@ -172,6 +172,12 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **背景**：T3 Code 的 Providers 页让你改 CLI 的启动方式（换 binary、加参数、多账号）。opensession 有两条跑 agent 的路——页面内 spawn（embed）和终端命令串（terminal），配置必须同时作用于两条路，否则「面板里改了，终端里没变」是最糟的漂移。
 - **方案**：`applyToSpawn()`（对象语义：env 合并进 spawn env）与 `applyToCmd()`（字符串语义：bin 替换行首命令名、args 插在命令名后、env 用 `env K=V` 前缀）成对实现，同源于 `providers.json`。shadow home 克隆主 home 顶层配置文件并挂到 `CODEX_HOME`/`CLAUDE_CONFIG_DIR`；扫描根经 `homeDirs()` 扩展，影子会话可见。
 - **取舍**：`applyToCmd` 的字符串手术只替换**行首**命令名（模板都是 `codex resume …`），不做全句解析——过度工程且易误伤引号内容；Windows 终端路径不带 env 前缀（cmd.exe 语法不同），shadow home 在「Windows + 终端恢复」这一格降级不支持，页面内路径不受影响。cloneHome 只拷顶层配置文件、不拷会话目录——影子 home 的使命是换账号登录态，不是搬历史。
+
+### 3.13 目录选择器泛化：一个 #dirmodal 服务所有目录输入框（`dirpicker.js`）
+
+- **背景**：📁 文件夹选择器最初只服务新建会话弹窗，`openDirPicker`/`dirPickCurrent` 写死 `#new-cwd`。Fan-out 并行对比和新建群聊的「工作目录」还是裸输入框，BOSS 实报「要手敲路径」——而这三处填的是同一种东西（会话 cwd），后端归一规则（`lib/cwd.js normalizeCwd`）与 `/api/browse` 列目录也完全相同，值得复用而不是复制一份 UI。
+- **方案**：`openDirPicker(inputId)` 接受目标输入框 id，`dirState.target` 记住回填目标，`dirPickCurrent` 按 target 回填并派发 input/change 事件（兼容 new-cwd 的历史下拉与实时解析提示）。三处宿主各放一个 `.cwd-browse-btn`（原 `#cwd-browse-btn` 的 id 选择器升级为 class，样式共用）。层级：`#dirmodal` 从 11 提到 70——它现在会从 `#fanmodal`(55)/`#roommodal`(60) 内部唤起，必须压过宿主弹窗，但仍低于 toast(99)/命令面板(120)。
+- **取舍**：不引入浏览器原生 `<input type="file" webkitdirectory>`——它只能拿到 File 列表拿不到目录绝对路径，且各浏览器行为不一；自研浏览器的路径归一与后端校验同源，「选择器里看到什么，填进去就是什么」。不做每宿主各挂一个 modal 的方案：单例 `#dirmodal` + target 指针最省，代价是同一时刻只能有一个选择器在开（可接受，弹窗本身就是互斥场景）。
 
 ## 4. 数据文件布局
 

@@ -449,7 +449,7 @@ opensession/
         ├── embed.js             页面内会话：输入栏、自绘下拉、SSE 收发、断线 attach 续播、早期 created 自动切页、liveCards 切走现场挂回、drafts 草稿保留、占用预检横幅+锁发送、关闭接管弹窗
         ├── outline.js           提问导航（大纲）：只列用户提问，点击/Alt+↑↓ 跳转
         ├── newmodal.js          新建会话弹窗（终端 / 页面内两条路径）
-        ├── dirpicker.js         工作目录选择器（/api/browse 列子目录）
+        ├── dirpicker.js         工作目录选择器（/api/browse 列子目录；openDirPicker(inputId) 泛化，新建会话 / Fan-out / 新建群聊三处复用）
         ├── palette.js           Ctrl+K 命令面板（模糊搜会话，Enter 打开 / Alt+Enter 分屏）
         ├── navstack.js          手机档导航栈（History API 哨兵，返回键逐级关层）
         └── main.js              入口装配（含 ?tool=&q=&full= 预置筛选、平台信息拉取）
@@ -600,6 +600,8 @@ hermes 会话是只读存储，没有页面内适配器，选中它时「页面�
 
 - **新建**：目录必须真实存在且是目录，否则直接报「工作目录不存在或不是目录：xxx」，**不会**退回 `$HOME` 静默建会话。目录打错却毫无提示、把会话建到用户没指定的地方，比报错更糟。
 - **恢复**：目录可能已被外部删除，此时退回 `$HOME`，让 CLI 至少能起来。
+
+**📁 文件夹选择器（三处入口，2026-12-09）**：新建会话、Fan-out 并行对比、新建群聊的「工作目录」输入框旁都有 📁 按钮，点开目录浏览器（`public/js/dirpicker.js`，后端 `/api/browse` 只列子目录），逐级进入后「选择此目录」回填输入框——不用手敲路径。`openDirPicker(inputId)` 接受目标输入框 id（缺省 `new-cwd`），`dirState.target` 记住回填目标，三处共用一个 `#dirmodal`。🔴 `#dirmodal` 的 z-index 必须高于宿主弹窗（`#fanmodal` 55 / `#roommodal` 60 → 提到 70），否则从 Fan-out / 群聊里唤起会被压在下面看不见。
 
 路径统一先过 `lib/cwd.js` 的 `normalizeCwd()` 再校验。**`~` 是最容易踩的坑**：Node 的 `fs.statSync("~")` 不做 shell 展开，`~` 只是一个普通文件名，于是「填 `~` → 报目录不存在」看起来就像新建失败了。所以这里显式处理：
 
@@ -1773,6 +1775,7 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
   `bin/opensession-service` 已把常见用户 bin 追加到 PATH 末尾（不覆盖系统路径优先级）。
 - **pi --session**：cwd 必须与会话原目录一致，否则只打印提示不执行。
 - **占用拦截不能清输入框**：`sendEmbed` 在占用竞态下拒消息时，若沿用正常发送路径的「清空 textarea + 删草稿」，用户半截话直接蒸发。必须保留文本、写回 drafts，并 toast「已放回输入框」。同理 `drainQueue` 自动出队要先查占用再 splice——先出队再被拒等于丢话。
+- **嵌套弹窗的 z-index 要按「谁唤起谁」排**：`#dirmodal` 最初 11（只嵌在 `#modal` 9 之上），后来 Fan-out(55)、群聊(60) 也复用它，不改层级就会被宿主弹窗盖住——表现为「点了 📁 没反应」。复用型浮层（目录选择器、命令面板）应统一高于所有宿主弹窗。
 - **前端不再内嵌在 Node 模板字符串里**：拆分后 HTML/CSS/JS 是独立文件，不存在模板转义问题。
 - **列表按钮不要用内联 `onclick` 拼路径**：会话路径含中文、括号、单引号时会打断属性。
   `delbtn` 改成 DOM API + `addEventListener` 绑定（实测 `SP_TEST_(3).jsonl` 这类括号路径能正常删）。

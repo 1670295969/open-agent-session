@@ -1,9 +1,10 @@
-/* 文件夹选择器：新建会话的「工作目录」旁 📁 按钮打开。
+/* 文件夹选择器：任意「工作目录」输入框旁 📁 按钮打开（openDirPicker(inputId)）。
    后端 /api/browse 只列子目录（lib/cwd.js browseDir），路径归一规则与
-   新建会话完全一致 —— 选择器里看到什么，填进输入框就是什么。 */
+   新建会话完全一致 —— 选择器里看到什么，填进输入框就是什么。
+   复用方：#new-cwd（新建会话）、#fan-cwd（Fan-out）、#rm-cwd（新建群聊）。 */
 "use strict";
 
-const dirState = { path: "", parent: "", showHidden: false };
+const dirState = { path: "", parent: "", showHidden: false, target: "new-cwd" };
 
 async function loadDir(path) {
   let j;
@@ -62,7 +63,7 @@ function dirToggleHidden() {
 }
 
 function dirPickCurrent() {
-  const el = document.getElementById("new-cwd");
+  const el = document.getElementById(dirState.target || "new-cwd");
   if (el) {
     el.value = dirState.path;
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -71,8 +72,9 @@ function dirPickCurrent() {
   closeDirPicker();
 }
 
-function openDirPicker() {
-  const el = document.getElementById("new-cwd");
+function openDirPicker(inputId) {
+  dirState.target = inputId || "new-cwd";
+  const el = document.getElementById(dirState.target);
   const cur = el ? (el.value || "").trim() : "";
   document.getElementById("dirmodal").classList.add("show");
   // 输入框已有内容 → 从它定位；为空 → 后端缺省落 HOME
