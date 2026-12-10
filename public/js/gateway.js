@@ -184,6 +184,7 @@ function gwProviderRow(p) {
       ${p.hasKey ? "" : '<span class="pill bad">缺密钥</span>'}
       ${bal}
       <span class="grow"></span>
+      <button onclick="gwFetchModels('${escAttr(p.id)}',this)" title="从上拉取它现在提供的模型清单，勾选后写入">获取模型</button>
       <button onclick="gwTestProvider('${escAttr(p.id)}',this)">测连通</button>
       <button onclick="gwEditProvider('${escAttr(p.id)}')">编辑</button>
       <button onclick="gwToggleProvider('${escAttr(p.id)}',${!p.enabled})">${p.enabled ? "停用" : "启用"}</button>
@@ -233,7 +234,8 @@ function gwProviderForm() {
       <div class="gwfield">
         <label>模型 <span class="opt">（逗号或空格分隔）</span></label>
         <textarea id="gwmodels" placeholder="gpt-6.2-sol, claude-opus-5-5">${escAttr((v.models || []).join(", "))}</textarea>
-        <div class="hint">这些是这家**能提供**的模型名。填了才会出现在模型清单里，也才能被 <code>provider/model</code> 寻址到。</div>
+        <div class="hint">这些是这家**能提供**的模型名。填了才会出现在模型清单里，也才能被 <code>provider/model</code> 寻址到。
+        ${isEdit ? `<button class="gwmini" onclick="gwFetchModels('${escAttr(p.id)}',this)">↓ 从上游获取</button>` : ""}</div>
       </div>
       <div class="gwfield">
         <label>密钥 <span class="opt">（${isEdit ? "留空表示不改动" : "可逗号分隔多个，按顺序故障转移"}）</span></label>
@@ -847,6 +849,148 @@ async function gwRemoveKey(id, index) {
     });
     await gwLoad();
   } catch (e) { toast("失败：" + e.message); }
+}
+
+// ---- 获取模型（对齐 magpie 获取模型）----
+// 从上拉取这家现在真实提供的模型 id，弹一个勾选面板，用户选中后合并/替换进清单。
+// 数据来自后端 /api/gw/provider {action:"fetchModels"}，它 GET <base>/models。
+async function gwFetchModels(id, btn) {
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "获取中…"; }
+  let r;
+  try {
+    r = await gwFetch("/api/gw/provider", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "fetchModels", id }),
+    });
+  } catch (e) {
+    toast("获取失败：" + e.message);
+    if (btn) { btn.textContent = "失败"; setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 2000); }
+    return;
+  }
+  if (btn) { btn.disabled = false; btn.textContent = old; }
+  if (!r.ok) { toast("获取失败：" + (r.error || "上游没有返回清单")); return; }
+
+  const prov = (gw.data.providers || []).find((x) => x.id === id) || {};
+  const existing = new Set(prov.models || []);
+  gwShowModelPicker(id, prov.name || id, r.url, r.models, existing);
+}
+
+// 勾选面板：复用 gwpicker 那套视觉，但走独立遮罩层（要放搜索框、全选、
+// 「已在清单」标记、替换/合并两种提交）。
+// existing = 当前供应商 models 集合，用于标「已添加」+ 默认勾上。
+function gwShowModelPicker(id, name, url, models, existing) {
+  gwClosePicker();
+  const old = document.getElementById("gwmpicker");
+  if (old) old.remove();
+
+  const ov = document.createElement("div");
+  ov.id = "gwmpicker";
+  ov.className = "gwmoverlay";
+  const rows = models.map((m) => {
+    const isIn = existing.has(m.id);
+    return `<label class="gmitem${isIn ? " in" : ""}">
+      <input type="checkbox" value="${escAttr(m.id)}" ${isIn ? "checked" : ""}>
+      <span class="gmid">${esc(m.id)}</span>
+      ${m.label && m.label !== m.id ? `<span class="gmlabel">${esc(m.label)}</span>` : ""}
+      ${isIn ? '<span class="gmtag">已添加</span>' : ""}
+    </label>`;
+  }).join("");
+
+  ov.innerHTML = `
+    <div class="gmpanel">
+      <div class="gmhead">
+        <b>${esc(name)}</b> 的模型清单
+        <span class="gmsub">${esc(url)} · 共 ${models.length} 个</span>
+        <span class="grow"></span>
+        <button onclick="gwCloseModelPicker()">✕</button>
+      </div>
+      <div class="gmtools">
+        <input type="text" id="gm-q" placeholder="筛选模型名" spellcheck="false" autocomplete="off">
+        <button onclick="gwGmAll(true)">全选</button>
+        <button onclick="gwGmAll(false)">清空</button>
+        <button onclick="gwGmInvert()">反选</button>
+      </div>
+      <div class="gmlist" id="gm-list">${rows || '<div class="gwempty">上游没返回可选模型</div>'}</div>
+      <div class="gmfoot">
+        <span id="gm-count" class="gmcount"></span>
+        <span class="grow"></span>
+        <button onclick="gwCloseModelPicker()">取消</button>
+        <button onclick="gwApplyModels('${escAttr(id)}','merge',this)">合并选中</button>
+        <button class="primary" onclick="gwApplyModels('${escAttr(id)}','replace',this)">用选中替换</button>
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+  window.__gmExisting = existing;
+  gwUpdateGmCount();
+
+  ov.addEventListener("click", (e) => { if (e.target === ov) gwCloseModelPicker(); });
+  document.addEventListener("keydown", gwGmEsc);
+  const q = document.getElementById("gm-q");
+  if (q) {
+    q.addEventListener("input", () => {
+      const k = q.value.trim().toLowerCase();
+      document.querySelectorAll("#gm-list .gmitem").forEach((it) => {
+        const id2 = (it.querySelector("input") || {}).value || "";
+        it.style.display = !k || id2.toLowerCase().includes(k) ? "" : "none";
+      });
+    });
+    setTimeout(() => q.focus(), 0);
+  }
+  document.querySelectorAll("#gm-list input").forEach((c) => c.addEventListener("change", gwUpdateGmCount));
+}
+
+function gwGmEsc(e) { if (e.key === "Escape") gwCloseModelPicker(); }
+function gwCloseModelPicker() {
+  const o = document.getElementById("gwmpicker");
+  if (o) o.remove();
+  document.removeEventListener("keydown", gwGmEsc);
+}
+function gwCheckedModels() {
+  return [...document.querySelectorAll("#gm-list input")].filter((c) => c.checked).map((c) => c.value);
+}
+function gwUpdateGmCount() {
+  const el = document.getElementById("gm-count");
+  if (el) el.textContent = "已选 " + gwCheckedModels().length + " 个";
+}
+function gwGmAll(on) {
+  document.querySelectorAll("#gm-list .gmitem").forEach((it) => {
+    if (it.style.display === "none") return;   // 只作用于筛选后可见的
+    const c = it.querySelector("input");
+    if (c) c.checked = on;
+  });
+  gwUpdateGmCount();
+}
+function gwGmInvert() {
+  document.querySelectorAll("#gm-list .gmitem").forEach((it) => {
+    if (it.style.display === "none") return;
+    const c = it.querySelector("input");
+    if (c) c.checked = !c.checked;
+  });
+  gwUpdateGmCount();
+}
+
+// mode=merge：把选中并入现有清单（去重）；mode=replace：用选中整体替换。
+async function gwApplyModels(id, mode, btn) {
+  const chosen = gwCheckedModels();
+  if (!chosen.length) { toast("至少勾选一个模型"); return; }
+  const old = (gw.data.providers.find((x) => x.id === id) || {}).models || [];
+  const finalList = mode === "replace" ? chosen : [...new Set([...old, ...chosen])];
+  if (btn) btn.disabled = true;
+  try {
+    await gwFetch("/api/gw/provider", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "update", id, models: finalList }),
+    });
+    gwCloseModelPicker();
+    // 启停/改清单都会影响模型下拉，强制刷后端 10 分钟缓存
+    if (typeof gwRefreshModelCatalog === "function") await gwRefreshModelCatalog();
+    await gwLoad();
+    toast(`已${mode === "replace" ? "替换为" : "合并进"} ${finalList.length} 个模型`);
+  } catch (e) {
+    toast("保存失败：" + e.message);
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function gwTestProvider(id, btn) {

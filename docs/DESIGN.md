@@ -199,6 +199,12 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **方案**：把「回合终态失败」从一次性 DOM 提示升级为**会话级状态**。① 后端补齐兜底：非零退出码一律报（附 stderr 末 1200 字），stderr 兜底加 `!extraErrText` 守卫防重复推两条。② 前端 `state.turnErrs = Map<file, {text, at}>`，五个失败入口（sendEmbed err/请求异常、restoreRun 续播 err/attach 失败、createInPage/forkInPage created 落盘后中途失败）统一 `recordTurnErr` 登记；随 drafts/queue 一起持久化到 localStorage（`opensession.turnerrs`），复用 `pruneDrafts` 的孤儿清理（会话被删即丢记录）。③ `renderChat` 尾部 `renderTurnErrBanner()` 按当前会话 file 重画常驻红色横幅（结构对齐 msgHtml 消息卡片，带「✕ 知道了」）。④ 生命周期：该会话下一次成功回复（live 或 think 非空）自动清除——错误横幅不该在对话恢复正常后继续吓人；「知道了」手动清除。
 - **取舍**：① **按会话 file 记账而非按 run id**——用户的疑问是「这个对话现在什么状态」，run id 是瞬时的、刷新后就对不上；file 是稳定标识，与草稿/排队同一套键体系。② **占用拒收不计入** turnErrs——占用有专门的横幅+放回输入框路径（§3.13 占用预检），再叠一条红横幅是重复报警；按文案 `/占用/` 在登记前排除。③ 持久化选 localStorage 而非后端落盘——这是**每个浏览器视角的提醒**（谁看到的错谁背），后端共享状态反而会让 A 设备的失败横幅骚扰 B 设备；且 create/fork 中途失败时新会话 file 可能还没进后端列表，本地登记最稳。④ 横幅只留**最后一条**错误（Map 按 file 覆盖）——历史失败已被正文里的部分输出证明，堆多条只会稀释最新状态。
 
+### 3.17 获取模型：从上游 /models 拉清单回填供应商池（`lib/gateway/api.js` / `public/js/gateway.js`）
+
+- **背景**：供应商的模型清单靠手敲，容易拼错，也跟不上上游改名/下架（测连通踩过的坑——codex-for-me 三个模型已下线但清单还挂着）。magpie 有一句话列出某家可选模型的能力（`magpie models`），OpenSession 的供应商页缺对应入口。
+- **方案**：`/api/gw/provider` 新增 `action:fetchModels`——按 chat > responses > anthropic 挑基址，补 `/v1` 后 GET `/models`，复用 `proxy.upstreamHeaders` 带 key 与供应商自定义头；解析兼容 `{data}` / 裸数组 / `{models}` 三形态，去重排序后返回 `{url, count, models:[{id,label}]}`。前端供应商卡片与编辑表单各一个入口，弹勾选面板（筛选/全选/清空/反选只作用可见项，已在清单的默认勾选+「已添加」标记），提交走已有 `action:update` 的 `models` 字段，合并或替换两种语义；保存后 `gwRefreshModelCatalog()` 强刷目录缓存。
+- **取舍**：① **走已有 update 通道写回，不开专用 action**——models 字段本来就是 update 的一部分（store.updateProvider 已处理数组归一），新 action 只会多一处校验点。② **基址优先 chat**——`/models` 是 OpenAI 兼容端点，chat 基址最可能原样支持；anthropic 官方域名的 `/v1/models` 语义不同（要 x-api-key 且返回格式偏）。三家都试意义不大，失败信息里带上实际请求的 url 让用户能自查。③ **勾选面板而不是拉完直接覆盖**——上游清单常含 embedding/审核等不能对话的模型（moapi 16 个里有 Doubao-embedding），全量替换会把池子搞脏；「已添加」标记让增量补录一眼可辨。④ **不设 SSRF 白名单**——基址是用户自己填的供应商配置，与转发层同一信任域；转发都允许直连，只读一个 GET 没有额外边界。⑤ 空清单/非 JSON 都算失败并带原文截断——「上游返回了空」和「这个基址不支持 /models」要能分清，前者是配置问题后者是协议问题。
+
 ### 3.x 共同记忆：为什么写指令文件，而不是再做一个 MCP 记忆服务
 
 **背景**：五家 CLI（codex / claude / pi / dsh / hermes）各自只会读自己的全局指令文件，

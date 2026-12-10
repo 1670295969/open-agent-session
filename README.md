@@ -34,7 +34,7 @@
 | 共同记忆（五家同源） | 库存各家对话分析出的**问题结论与踩坑经验**；一份事实源 → 五家字节级相同的极简常驻区块（指引 + 领域加权主题索引；core 可空，行为规范不入库）+ 按 token 预算的按需检索（含最省 tk 的标题清单模式）/ 水位增量；**全文兜底** `grep` 子命令 + `~/.config/opensession/memory-full.md` 快照（多词 OR、随库自动重建，确认「库里有没有」/逐字核对用）；**入库形态**：故障「症状｜原因｜解法」/ 成功「做法｜验证｜复用」两种三段式 + 时机写死在区块（增量提示、存量不追改）；自动沉淀有门槛（B）：没有可复核结果或只是治理元记录的不入库，改写 `memory-pending.md`；历史结论增量导入 + 每天 09:00 定时自愈；**可信度三档**（已复核 / 未复核 / 推测，随检索结果标注）；**同步冻结开关**可让库照常更新但零写入五家并可核查 md5 基线；独立于 magpie | `lib/memory/`、`lib/api/memory.js`、`bin/opensession-memory.js`、`public/memory.html` |
 | 飞书 / Lark 桥 | 长连接把一个飞书会话绑一个房间，在群里 @ 机器人即可驱动房间 | `lib/feishu/` |
 | Worktree 隔离 | git worktree 任务沙箱：diff 审查 / 一键回流 / 删除保护 / fan-out 并行对比 / 生命周期清理（merged+不活跃判定、prune、定时巡检） | `lib/worktree.js`、`public/js/wt.js` |
-| 本地 AI 网关 | 供应商池 + 四族协议翻译 + 多 key 轮换 + Agent 指向 | `lib/gateway/` |
+| 本地 AI 网关 | 供应商池 + 四族协议翻译 + 多 key 轮换 + Agent 指向 + 一键拉取上游模型清单 | `lib/gateway/` |
 | 跨设备对等协作 | 把别人机器上的 agent 加成房间成员；入站受控执行（配对令牌 + SSRF 防护） | `lib/peer/`、`lib/ssrf.js` |
 | 文件预览 / 待办 / 用量 | 正文路径可点开预览；跨会话待办汇总；token 用量矩阵 | `lib/fileview.js`、`lib/todos.js`、`lib/usage.js` |
 | 删除进回收站 | 三平台各自回收站，可还原，绝不物理删 | `lib/trash*.js` |
@@ -441,7 +441,7 @@ opensession/
         ├── threads.js           线程管理：置顶 / 归档 / Snooze 弹层菜单、唤醒回执
         ├── opened.js            未关闭会话面板：统计、逐条关闭、☰ 菜单徽标轮询
         ├── cockpit.js           指挥看板：多会话卡片流（状态 / 最近动作 / git / tokens）
-        ├── gateway.js           网关五个页签：供应商 / 路由组 / Agent 指向 / 用量 / 接入
+        ├── gateway.js           网关五个页签：供应商（含获取模型勾选面板）/ 路由组 / Agent 指向 / 用量 / 接入
         ├── roomchat.js          群聊前端：房间列表 / 时间线 / 成员（含远程成员）/ 黑板 / 飞书桥 / 对等协作面板
         ├── md.js                轻量 Markdown 渲染（零依赖，先转义再解析）
         ├── list.js              左侧列表：筛选、统一分页、分组渲染、全局刷新
@@ -1192,6 +1192,21 @@ SSE 按 `\n\n` 分帧缓冲——一个事件可能跨 TCP chunk，逐 chunk 解
 | `group/<name>` | 走路由组，按 routing 模式挑成员 |
 | 裸 `model` | 用默认供应商；若其他家也声明了同名模型，**同时纳入故障转移** |
 
+### 获取模型（对齐 magpie 获取模型，2026-12-10）
+
+手动敲模型名容易拼错、也跟不上上游改名/下架。供应商卡片和编辑表单各有一个
+「获取模型 / ↓ 从上游获取」按钮：后端 `fetchModels(id)` 直接 GET 这家基址的
+`/v1/models`（OpenAI 兼容形态），弹勾选面板，选中后**合并**或**替换**进清单。
+
+- 基址优先级 chat > responses > anthropic（chat 最通用）；结尾不是 `/v1` 才补
+  `/v1`（和 `buildUrl` 同款规则，中转站写 `https://host` 还是 `https://host/v1` 都能对上）
+- 走 `proxy.upstreamHeaders` 带 key + 供应商自定义头——实测 cctq3 裸请求 403，
+  网关头（含 UA 之类）就放行，清单 14 个全拉回来
+- 解析兼容 `{data:[...]}` / 裸数组 / `{models:[...]}` 三种形态，`display_name` 有则留作 label
+- 面板里已在清单的默认勾选 + 打「已添加」标签；筛选后全选/清空/反选只作用可见项
+- 写回复用 `action:update` 的 `models` 字段，保存后 `gwRefreshModelCatalog()` 强刷
+  后端 10 分钟目录缓存，页内下拉立刻可见
+
 ### 🔴 测连通不能只测第一个模型
 
 `testProvider` 最初只打 `models[0]`，代价是**把一家能用的供应商误判成挂了**：
@@ -1619,7 +1634,7 @@ T3 Code 的线程有 Settled / Working / Pinned / Snooze 四态；opensession「
 | POST | `/api/delete-batch` | 批量删除，逐条校验，非法项跳过 |
 | GET | `/api/trash` | 回收站位置 + 当前平台（`{dir, platform, isWin, isMac}`，前端据此切换文案） |
 | GET | `/api/gw/state` | 网关全量状态（供应商含掩码后的 key、路由组、模型表、用量统计、routing 模式与降级标注、端点表） |
-| POST | `/api/gw/provider` | 新增 / 修改 / 删除供应商、改密钥、测连通（`action: add\|update\|remove\|removeKey\|setKeys\|test`） |
+| POST | `/api/gw/provider` | 新增 / 修改 / 删除供应商、改密钥、测连通、拉上游模型清单（`action: add\|update\|remove\|removeKey\|setKeys\|test\|fetchModels`） |
 | POST | `/api/gw/group` | 新增 / 修改 / 删除路由组 |
 | PUT | `/api/gw/settings` | 开关网关、默认供应商、重试次数、故障转移开关 |
 | GET / POST | `/api/gw/agents` | GET 探测三家 CLI 的现状（含 `viaGateway` / `brokenBase`）；POST 带 `action: apply\|off\|restore` 与 `agent`：`apply` 接入（顺带记模型、存定版快照）、`off` 回到开启之前、`restore` 退回上一次改动前 |
