@@ -1520,6 +1520,7 @@ resume 之前先确认没有**同类 agent 进程**还持有这个会话文件�
 - 自愈：占用中每 15s 复探一次（`_occTimer`），对面一关进程横幅自动消失、发送恢复；空闲时不轮询。`_occSeq` 序号防切会话后旧探测回包把横幅贴错会话。
 - 接管成功（`resumeTakeover`）先本地 `state.occ=null` + `_occSeq++` 立即解锁，不等探测回包。
 - `/api/session/holders` 新增 `daemon` 字段（`holdersDaemon()` 抽自 occupancyNotice 同判据），横幅据此对 VSCode 插件场景追加「接管会先结束该服务、重启后不再锁本会话」说明。
+- **自己不算占用（2026-12-10 修）**：新创建会话一进去就提示被占用，其实占用者是**我们自己起的 agent 子进程**。根因是 create 回合的 `meta.file` 为空（新路径要等落盘）、`meta.id` 与前端拿到的 id 也不同，`selfRuns` 按 file/id 匹配一条都命不中。修法是给回合记 **子进程 pid**（`runAgentTurn` handle 返回 → `runs.startRun` 存 `run.pid`），`runs.selfPids()` 只收 running 的 pid（防回合结束后 pid 复用误伤），`/api/session/holders` 与 `occupancyNotice(tool, file, excludePids)` 都按它剔除；`/api/session/opened` 面板按 pid 标 `self:true`+`runId`（关闭方式=停回合），并用 `claimed` 去重防同一回合列两行。
 
 ## 关闭原会话一键接管（2026-12-08）
 
