@@ -8,6 +8,10 @@
     "url": "git@ssh.github.com:1670295969/open-agent-session.git"
   },
   "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "node opensession-server.js"
+  },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.77.0"
   }

@@ -344,6 +344,10 @@ function gwRenderGroups() {
 // pi 的清单是网关注入的、dsh 连 -m 都没有。共用一个值 = 改成 A 家模型 B 家报错。
 async function gwRenderAgents() {
   const el = $("#gwp-agents");
+  // 面板未挂载时静默返回：gwChooseModel 会触发重绘，而重绘目标可能已被
+  // 关闭面板移除（或页面还没渲染到这一块）。不拦就抛 TypeError 打断调用链，
+  // 后续步骤（写配置、关面板）全部被跳掉。
+  if (!el) return;
   // 🔴 重绘前把各行的**未提交输入**存下来。
   // 不存的话：用户填好三行，只点其中一个开关，渲染回来另外两行
   // 就被「已保存的模型」覆盖成空 —— 白填。这是实测出来的问题。
@@ -558,25 +562,44 @@ function gwPickModel(ev, agent) {
   // 条目里只在「模型名 ≠ 组名」时补后缀。
   // 路由组是 group/xxx，条目已经叫 xxx 了，再挂一个 `group` 纯属噪声；
   // 供应商组则是 moapi/GLM-5.2 这种，后面标 moapi 能帮人确认是哪家。
-  const itemHtml = (m) => {
+  //
+  // 🔴 这里刻意用 DOM API 而不是拼 HTML 字符串 —— 模型名来自上游 API 的
+  //   /models 响应，是不可信输入。旧写法把名字塞进
+  //     onclick="gwChooseModel('${agent}','${escAttr(m)}')"
+  //   是个真漏洞：escAttr 只转 HTML 实体，而浏览器在**执行前**会把属性值
+  //   实体解码，再当 JS 解析。`x&#39;);alert(1);//` 解码回来就是可执行代码
+  //   （实测弹窗成功）。HTML 转义和 JS 字符串转义是两套规则，不能混用。
+  //   改用 createElement + textContent + addEventListener 之后，这个名字
+  //   在任何上下文里都只是文本，不存在「第四种转义」问题。
+  const itemEl = (m) => {
     const i = m.indexOf("/");
     const prov = i < 0 ? "" : m.slice(0, i);
     const name = i < 0 ? m : m.slice(i + 1);
     const showProv = prov && prov !== "group" && prov !== name;
-    return `<button type="button" class="pkitem${m === curVal ? " sel" : ""}"
-      data-m="${escAttr(m)}" onclick="gwChooseModel('${agent}','${escAttr(m)}')">
-      <span class="pn">${esc(name)}</span>
-      ${showProv ? `<span class="pp">${esc(prov)}</span>` : '<span class="pp"></span>'}
-      ${m === curVal ? '<span class="tick">✓</span>' : ""}
-    </button>`;
-  };
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pkitem" + (m === curVal ? " sel" : "");
+    btn.dataset.m = m;
+    btn.addEventListener("click", () => gwChooseModel(agent, m));
 
-  const list = groups.map((g) => `
-    <div class="pkgrp" data-prov="${escAttr(g.prov)}">
-      <div class="pkgt">${esc(g.prov === "group" ? "路由组" : g.prov)}
-        <span class="cnt">${g.items.length}</span></div>
-      ${g.items.map(itemHtml).join("")}
-    </div>`).join("");
+    const pn = document.createElement("span");
+    pn.className = "pn";
+    pn.textContent = name;
+    btn.appendChild(pn);
+
+    const pp = document.createElement("span");
+    pp.className = "pp";
+    pp.textContent = showProv ? prov : "";
+    btn.appendChild(pp);
+
+    if (m === curVal) {
+      const tick = document.createElement("span");
+      tick.className = "tick";
+      tick.textContent = "✓";
+      btn.appendChild(tick);
+    }
+    return btn;
+  };
 
   const pop = document.createElement("div");
   pop.id = "gwpicker";
@@ -585,13 +608,40 @@ function gwPickModel(ev, agent) {
   // 面板要有标题：手机档面板会盖住整片列表，不写「给谁选」的话
   // 用户只看得见一列模型名，不知道自己在改哪一行的配置。
   const LABELS = { claude: "Claude Code", codex: "Codex", pi: "Pi", dsh: "DeepSeek", hermes: "Hermes" };
+  // 头部/搜索框结构固定（无外部数据），可以走 innerHTML；列表项自己建节点。
   pop.innerHTML = `
-    <div class="pkhead">选择 <b>${esc(LABELS[agent] || agent)}</b> 使用的模型</div>
+    <div class="pkhead">选择 <b></b> 使用的模型</div>
     <div class="pksearch">
       <input type="text" id="gwpk-q" placeholder="搜索模型，或直接输入名字" spellcheck="false"
         autocomplete="off">
     </div>
-    <div class="pklist" id="gwpk-list">${list || '<div class="gwempty">网关里还没有模型</div>'}</div>`;
+    <div class="pklist" id="gwpk-list"></div>`;
+  pop.querySelector(".pkhead b").textContent = LABELS[agent] || agent;
+
+  const listEl = pop.querySelector("#gwpk-list");
+  if (!groups.length) {
+    const empty = document.createElement("div");
+    empty.className = "gwempty";
+    empty.textContent = "网关里还没有模型";
+    listEl.appendChild(empty);
+  } else {
+    for (const g of groups) {
+      const grp = document.createElement("div");
+      grp.className = "pkgrp";
+      grp.dataset.prov = g.prov;
+      const gt = document.createElement("div");
+      gt.className = "pkgt";
+      gt.textContent = g.prov === "group" ? "路由组" : g.prov;
+      const cnt = document.createElement("span");
+      cnt.className = "cnt";
+      cnt.textContent = String(g.items.length);
+      gt.appendChild(cnt);
+      grp.appendChild(gt);
+      for (const m of g.items) grp.appendChild(itemEl(m));
+      listEl.appendChild(grp);
+    }
+  }
+
   document.body.appendChild(pop);
 
   if (btn) {
@@ -628,11 +678,13 @@ function gwPickModel(ev, agent) {
 
 // 选定：写回隐藏输入 + 更新按钮文字。不立即写配置 ——
 // 用户可能只是在挑，拨开关那一刻才真正落盘（与 magpie 一致）。
+//
+// 入口只有列表项的 click 事件（见 itemEl），所以这里不再需要
+// 「按 onclick 属性里含 agent 字面量反查按钮」那套选择器 —— 那种写法
+// 既脆弱（agent 名字带引号就失效）又是 XSS 的同源问题。
 function gwChooseModel(agent, m) {
   const box = document.getElementById("gwm-in-" + agent);
   if (box) box.value = m;
-  const btn = document.querySelector(`.gwpick[aria-expanded="true"]`)
-    || document.querySelector(`.gwagent .gwpick[onclick*="'${agent}'"]`);
   gwClosePicker();
   // 重绘这一页：状态行要跟着改（模型变了，「不在清单里」的提示也该消失）
   gwRenderAgents();

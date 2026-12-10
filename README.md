@@ -36,6 +36,8 @@
 | Worktree 隔离 | git worktree 任务沙箱：diff 审查 / 一键回流 / 删除保护 / fan-out 并行对比 / 生命周期清理（merged+不活跃判定、prune、定时巡检） | `lib/worktree.js`、`public/js/wt.js` |
 | 本地 AI 网关 | 供应商池 + 四族协议翻译 + 多 key 轮换 + Agent 指向 + 一键拉取上游模型清单 | `lib/gateway/` |
 | 跨设备对等协作 | 把别人机器上的 agent 加成房间成员；入站受控执行（配对令牌 + SSRF 防护） | `lib/peer/`、`lib/ssrf.js` |
+| 写接口防护 | 同源校验 + 写请求强制 JSON + 终端参数白名单（回环挡不住浏览器，见「安全边界」） | `lib/api/helpers.js`、`lib/router.js`、`lib/terminal.js` |
+| 回归测试 | 40 条断言覆盖 CSRF / 注入 / SSRF / 异常吞掉，零依赖 `node:test` | `test/security.test.js` |
 | 文件预览 / 待办 / 用量 | 正文路径可点开预览；跨会话待办汇总；token 用量矩阵 | `lib/fileview.js`、`lib/todos.js`、`lib/usage.js` |
 | 删除进回收站 | 三平台各自回收站，可还原，绝不物理删 | `lib/trash*.js` |
 
@@ -350,7 +352,7 @@ opensession/
 │   ├── opensession-open        开窗口：探活 → 拉起 → Chrome 独立大窗口（Linux）
 │   └── opensession-open.ps1    同上，Windows 版（Chrome/Edge --app）
 ├── lib/
-│   ├── config.js               常量（端口、缓存时长、超时、注入前缀）
+│   ├── config.js               常量（端口、缓存时长、超时、注入前缀、CONFIG_DIR）
 │   ├── platform.js             平台差异层：命令定位（PATHEXT）、.cmd 转发、开 URL
 │   ├── utils.js                通用工具（walk / readLines / forEachLine 流式逐行 / 文本提取 / 标题清洗）
 │   ├── cwd.js                  工作目录归一化（`~` / 相对路径 / 尾斜杠）+ 存在性校验
@@ -365,7 +367,7 @@ opensession/
 │   │   ├── rooms.js                会话室（群聊）+ 黑板 + 飞书/Lark 桥
 │   │   ├── peer.js                 对等协作：入站 /api/peer/* + 本机管理域 /api/peers/*
 │   │   ├── misc.js                 杂项（文件预览/目录浏览/待办/用量）
-│   │   └── helpers.js              json / body 解析 / 会话文件校验
+│   │   └── helpers.js              json / body 解析（强制 JSON）/ 来源同源校验 / 会话文件校验
 │   ├── sessions.js             会话聚合 + 5 秒缓存
 │   ├── search.js               全文搜索：跨会话搜正文 + 思考，按 mtime+size 缓存解析结果
 │   ├── trash.js                删除：路径白名单校验（跨平台共用）+ 平台分派
@@ -422,6 +424,8 @@ opensession/
 │       ├── agents.js               写 claude / codex / pi / dsh / hermes 配置（备份 + 形状校验 + 还原）
 │       ├── yamlEdit.js             零依赖 YAML 行编辑（保注释与缩进）
 │       └── api.js                  /api/gw/* 管理接口
+├── test/
+│   └── security.test.js        安全回归测试（40 条断言，node:test 零依赖；npm test）
 └── public/                      前端
     ├── index.html               骨架
     ├── app.css                  样式
@@ -1618,6 +1622,13 @@ T3 Code 的线程有 Settled / Working / Pinned / Snooze 四态；opensession「
 
 ## HTTP 接口
 
+> **所有写请求（非 GET/HEAD）的通用前置校验**（2026-12 审查后加，见「踩坑备忘」第一条）：
+> ① 来源同源——`Origin`/`Referer` 的 host 必须等于请求 `Host`，无两者视为非浏览器客户端放行；
+> ② 有载荷必须 `Content-Type: application/json`，`text/plain` 等一律 415。
+> 违反时返回 `403`（跨站）或 `415`（媒体类型），**不会进入业务逻辑**。
+> `/api/peer/*` 由别的 opensession 实例直连、无 Origin，走「非浏览器放行」分支。
+> curl 手工调写接口必须带 `-H 'Content-Type: application/json'`。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/sessions?force=1` | 五家会话列表（按 mtime 倒序） |
@@ -1777,6 +1788,13 @@ macOS 首次上机请重点看：双击桌面 `.app` 能否打开、终端恢复
 
 ## 踩坑备忘
 
+- **回环 ≠ 只有我能访问（2026-12 审查最大发现）**：绑 `127.0.0.1` 只挡得住「别的机器」，挡不住「本机浏览器里的任意网页」。`Content-Type: text/plain` 的跨站 POST 属于 CORS simple request，**不触发预检**，前端连响应都读得到。实测一条 `fetch` 打 `/api/resume` 即以服务账号执行任意命令（本机 `liu` 在 sudo 组且 NOPASSWD）。修法是三道独立闸门：来源同源 → 有载荷必须 JSON → 参数白名单，缺一层都不闭环。
+- **`escAttr` 放进 `onclick` 里是无效防护**：浏览器先把属性里的 HTML 实体**解码**，再把结果当 JS 解析。`escAttr("x');alert(1);//")` 产出 `x&#39;);alert(1);//`，解码回来就是可执行的 `x');alert(1);//`。HTML 转义与 JS 字符串转义是两套规则，不存在「转得够彻底」的写法。不可信字符串一律 `createElement` + `textContent` + `addEventListener`，别拼事件属性。
+- **`rl.close()` 是同步派发 `close` 事件的**（实测）：`forEachLine` 里 `rl.close(); reject(e)` 的顺序等于白写——`close` 处理器已经把 Promise resolve 成「成功读了 N 行」，后面的 reject 静默失效。必须先 settle 再 close。症状极隐蔽：解析器抛错却报成功，调用方把**残缺结果当正常数据缓存**。
+- **同一个攻击面往往不止一个入口**：`/api/resume` 走 `terminal.resumeSession` 有校验，`/api/resume-worktree` 走 `worktree.createAndResume` 自己拼命令——只堵前一个，换个接口照样注入。校验必须抽成 `assertResumeArgs` 供两处共用，而不是复制粘贴。
+- **POSIX 单引号是唯一无二次展开的形式**：双引号内 `$`、反引号、`\` 仍会被 shell 解释。`providers.applyToCmd` 原来用 `'"' + bin.replace(/"/g,'""') + '"'` —— 那是 cmd.exe 的转义规则，放进 bash 里遇到 `"` 直接语法错。必须按平台分：Windows 用双引号加倍，POSIX 用 `shellQuote`。
+- **`terminal-mac.requote` 只认双引号是隐患**：命令模板改成单引号后，它会把单引号当普通字符、整段再套一层引号，传给 CLI 的路径凭空多两个单引号（静默跑错会话）。引号解析必须单双都认。
+- **测试必须先解决隔离**：`~/.config/opensession/` 是硬编码的，单元测试一跑就会写真实的 `gateway.json`（含密钥）和 `memory.json`（含对话）。加 `OPENSESSION_CONFIG_DIR` 环境变量覆盖是加测试的**前置条件**，不是可选项。且必须在 `require` 业务模块**之前**设置——模块常量在首次 require 时就固化了。
 - **sandbox DBus**：WorkBuddy 的 user namespace 把内部 uid 0 映射宿主 1000，gnome-terminal 发 EXTERNAL 认证用 `getuid()=0` 的凭据 → 永远被拒。解法是包一层 `unshare --user --map-user=1000 --map-group=1000`。
 - **DISPLAY 不能写死**：服务由 `Linger` 在登录前就起来了，此刻还没有桌面，`DISPLAY` 是空的。
   `lib/terminal.js` 的 `detectGuiEnv()` 在每次点「恢复会话」时扫 `/proc/*/environ` 现取

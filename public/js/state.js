@@ -100,6 +100,13 @@ function esc(s) {
 // 属性值专用转义：esc() 走 textContent，只处理 & < >，**不转义引号**。
 // 直接拼进 title="..." / value="..." 时，值里一旦有 " 就会提前闭合属性，
 // 后面的内容被吞掉（表现为消息整条不显示）。属性里一律用 escAttr。
+//
+// ⚠️ 只适用于「属性值是数据」的场合（title / value / data-*）。
+//   ❌ 不要用于 onclick="fn('${escAttr(x)}')" 这类**属性值里有 JS 代码**的写法：
+//      浏览器先把 HTML 实体解码成 JS 源码再执行，&#39; 解码回来就是单引号，
+//      转义完全失效（实测：模型名 x');alert(1);// 直接执行）。
+//      HTML 转义与 JS 字符串转义是两套规则，不能互相顶替。
+//      正确做法是不拼事件属性：createElement + addEventListener + textContent。
 function escAttr(s) {
   return esc(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }

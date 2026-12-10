@@ -107,7 +107,7 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 - **`allowLocalTurn` 开关**：把「浏览我的会话列表」和「在我机器上跑 agent」分成两级授权，后者默认开但可一键关闭。
 - **入站 hello 也需令牌**：免令牌的 hello 会让「验证并配对」在错误令牌下也成功（曾实测踩中），且泄露工具/版本信息。
 - **远程成员的 resume 语义**：`created`/`session.file`/`session.cwd` 一律存**对端路径**，本机绝不顶替（`room.cwd` 在对端不存在）。断线重连复用 3.2 的机制、经 `/api/peer/run/attach` 打到对端。
-- **出站 SSRF 校验（`lib/ssrf.js`）是唯一的地址入口**：所有出站 URL（配对、hello、sessions 代理、embed、stop）都过 `assertSafeUrl` + `pinnedLookup` + 重定向逐跳复查（≤3 跳）。
+- **出站 SSRF 校验（`lib/ssrf.js`）是唯一的地址入口**：所有出站 URL（配对、hello、sessions 代理、embed、stop、**网关三条**）都过 `assertSafeUrl` + `pinnedLookup` + 重定向逐跳复查（≤3 跳）。
 
 ### 3.5 SSRF 防护的分级策略
 
@@ -121,6 +121,31 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 | 重定向 | 每一跳重新全量校验 |
 
 - **实现坑（必须知道）**：CIDR base 要 `ip4ToInt` 转整数（`Number("169.254.0.0")=NaN` → `NaN & x === 0` → 规则静默失效）；WHATWG URL 把 `::ffff:169.254.169.254` 规范化成 `::ffff:a9fe:a9fe`，IPv6 分支必须还原两种尾段；fake-ip 代理段（198.18/15）不是元数据段，封它会误拦所有经代理的域名。
+
+### 3.5.1 浏览器侧信任边界（2026-12 审查后补：CSRF / 命令注入 / XSS）
+
+**背景**：原先的设计假设是「绑 127.0.0.1 = 只有我能访问」。这个假设不成立——**回环挡不住浏览器**。任意网页都能向 `127.0.0.1:8347` 发「CORS simple request」：`Content-Type: text/plain` 的 POST 不触发预检，前端照常收到响应，用户只需在恶意页面停留期间服务在跑。审查实测打穿成命令执行（服务账号在 `sudo` 组且 NOPASSWD），同一手法可打全部 30 个写接口。
+
+**四层收紧（缺一层都不闭环）**：
+
+| 层 | 位置 | 挡什么 |
+|---|---|---|
+| ① 来源同源 | `helpers.isSameOrigin` + `router.handleApi` 入口 | 跨站请求（Origin/Referer 与 Host 比对）。`/api/peer/*` 无 Origin，走「非浏览器放行」分支不受影响 |
+| ② 媒体类型 | `helpers.readJsonBody` + 同上 | 有载荷的写请求必须 `application/json`；`text/plain`/`x-www-form-urlencoded` 一律 415 |
+| ③ 参数白名单 | `terminal.assertResumeArgs` | `id` 只允许 `[\w.:@/-]`；`file` 禁控制字符。**两条拼命令的路共用**（`resumeSession` 与 `worktree.createAndResume`） |
+| ④ 结构化引用 | `terminal.sq` / `codex-resume.sq` / `providers.shellQuote` | 路径类参数一律 POSIX 单引号包裹；`applyToCmd` 的 `bin` 按平台选引用语法 |
+
+**为什么 ① 和 ② 都要**：单靠 ②，若将来加了 multipart 上传就得开例外（历史上真踩过「强制 JSON 打死上传」）；单靠 ①，Origin 头在非常规客户端可伪造，且判定逻辑总会有边界。两条独立规则同时成立才叫纵深。
+
+**为什么 ③ 和 ④ 都要**：③ 是白名单（我方规则），④ 是引用（shell 规则）。路径类参数（pi 的 `file`）合法地含空格/中文，白名单会误伤，只能靠引用；`id` 是严格机器格式，白名单更清晰，但仍包一层引号——不依赖单一假设。
+
+**取舍**：
+- **不在 `readJsonBody` 加 multipart 白名单**：本服务没有上传接口，加了就是无人验证的死代码。将来要加，必须同时放行并补测试（记忆库 #788 记着这个坑）。
+- **回环地址不封**：`ssrf.checkIp("127.0.0.1")` 仍返回空（放行）。本地模型服务（Ollama / LM Studio）是合法用法，P2P 也需要 LAN 互通。真正的防线是 ①②，不是把本机地址全封死。`OPENSESSION_PEER_STRICT=1` 保留给「不想让服务碰内网」的场景。
+- **XSS 改 DOM API 而不是加强 escape**：`onclick="fn('${escAttr(x)}')"` 里的 `escAttr` 转 HTML 实体是无效的——浏览器先解码实体再当 JS 解析，`&#39;` 解码回来就是单引号。HTML 转义与 JS 字符串转义是两套规则，不存在「转得够彻底」的写法。唯一正确解是不拼事件属性：`createElement` + `addEventListener` + `textContent`。
+- **`forEachLine` 的 `rl.close()` 会同步派发 `close`**（实测）：`done(reject)` 必须在 `rl.close()` **之前**，否则 `close` 处理器已经 resolve 掉 Promise，reject 静默失效，解析异常被当成「成功读了 N 行」缓存下去。
+
+**回归测试**：`test/security.test.js`（`npm test`，40 条断言，零依赖 `node:test`）。覆盖：text/plain 被拒、跨站 Origin 被拒、11 种 shell 注入串全拦、worktree 旁门也拦、元数据段被拒、`forEachLine` 抛错/缺文件必须 reject。测试用 `OPENSESSION_CONFIG_DIR` 重定向到临时目录——**这条必须守住**，否则跑一次测试就写坏真实的 `gateway.json` / `memory.json`。
 
 ### 3.6 网关（`lib/gateway/`）
 
@@ -207,7 +232,7 @@ public/                        前端（无框架、无构建，脚本平铺 <sc
 
 - **背景**：供应商的模型清单靠手敲，容易拼错，也跟不上上游改名/下架（测连通踩过的坑——codex-for-me 三个模型已下线但清单还挂着）。magpie 有一句话列出某家可选模型的能力（`magpie models`），OpenSession 的供应商页缺对应入口。
 - **方案**：`/api/gw/provider` 新增 `action:fetchModels`——按 chat > responses > anthropic 挑基址，补 `/v1` 后 GET `/models`，复用 `proxy.upstreamHeaders` 带 key 与供应商自定义头；解析兼容 `{data}` / 裸数组 / `{models}` 三形态，去重排序后返回 `{url, count, models:[{id,label}]}`。前端供应商卡片与编辑表单各一个入口，弹勾选面板（筛选/全选/清空/反选只作用可见项，已在清单的默认勾选+「已添加」标记），提交走已有 `action:update` 的 `models` 字段，合并或替换两种语义；保存后 `gwRefreshModelCatalog()` 强刷目录缓存。
-- **取舍**：① **走已有 update 通道写回，不开专用 action**——models 字段本来就是 update 的一部分（store.updateProvider 已处理数组归一），新 action 只会多一处校验点。② **基址优先 chat**——`/models` 是 OpenAI 兼容端点，chat 基址最可能原样支持；anthropic 官方域名的 `/v1/models` 语义不同（要 x-api-key 且返回格式偏）。三家都试意义不大，失败信息里带上实际请求的 url 让用户能自查。③ **勾选面板而不是拉完直接覆盖**——上游清单常含 embedding/审核等不能对话的模型（moapi 16 个里有 Doubao-embedding），全量替换会把池子搞脏；「已添加」标记让增量补录一眼可辨。④ **不设 SSRF 白名单**——基址是用户自己填的供应商配置，与转发层同一信任域；转发都允许直连，只读一个 GET 没有额外边界。⑤ 空清单/非 JSON 都算失败并带原文截断——「上游返回了空」和「这个基址不支持 /models」要能分清，前者是配置问题后者是协议问题。
+- **取舍**：① **走已有 update 通道写回，不开专用 action**——models 字段本来就是 update 的一部分（store.updateProvider 已处理数组归一），新 action 只会多一处校验点。② **基址优先 chat**——`/models` 是 OpenAI 兼容端点，chat 基址最可能原样支持；anthropic 官方域名的 `/v1/models` 语义不同（要 x-api-key 且返回格式偏）。三家都试意义不大，失败信息里带上实际请求的 url 让用户能自查。③ **勾选面板而不是拉完直接覆盖**——上游清单常含 embedding/审核等不能对话的模型（moapi 16 个里有 Doubao-embedding），全量替换会把池子搞脏；「已添加」标记让增量补录一眼可辨。④ **拉取走 ssrf.fetchSafe**（2026-12 审查后改，原为直连）——基址虽是用户自己填的供应商配置，但**填它的动作可以由任意网页触发**（CSRF），直连就等于给外部一个内网探测器；实测把 URL 填成 `http://127.0.0.1:8347` 能回读本机响应体。现在统一过 `assertSafeUrl` + 钉 IP，并限制响应体 2 MiB。⑤ 空清单/非 JSON 都算失败并带原文截断——「上游返回了空」和「这个基址不支持 /models」要能分清，前者是配置问题后者是协议问题。
 
 ### 3.x 共同记忆：为什么写指令文件，而不是再做一个 MCP 记忆服务
 
@@ -388,11 +413,15 @@ grep -n -B3 -A10 "词" ~/.config/opensession/memory-full.md   # 要逐字看原�
 |---|---|
 | 监听 | 默认仅 `127.0.0.1`；`OPENSESSION_BIND` 是显式破例，文档强调只绑受信网段 |
 | 本机 UI | 信任级，无登录（本地即身份） |
+| 写接口入站 | 同源校验 + 有载荷必须 `application/json`（回环挡不住浏览器，见 §3.5.1） |
+| 终端命令拼装 | `id` 白名单 + 路径类参数 POSIX 单引号 + `bin` 按平台引用；两条拼命令路径共用同一校验 |
 | 删除 | 路径白名单（五家会话目录）→ 系统回收站，绝不物理删、绝不 rm -rf |
 | 网关对外 | 口令（`checkToken`）；未启用一律 503 |
+| 网关出站 | 与对等同一套 `lib/ssrf.js`（fetchModels / testProvider / 转发三条全覆盖） |
 | 对等入站 | 配对令牌（恒定时间）+ `allowLocalTurn` + 回合只经 embed/attach/stop 三个受控口 |
 | 对等出站 | SSRF 全量校验 + 钉 IP + 逐跳重定向复查 |
 | 文件预览 | 只读；大文件按行窗口取，不整读 |
+| 前端渲染 | 不可信字符串（模型名、上游返回内容）一律走 DOM API，不拼 `onclick` JS 字符串 |
 | Provider 配置 | env 键名正则白名单（`^[A-Za-z_][A-Za-z0-9_]*$`）防注入；bin/args 只影响本机 spawn，不接网络输入；shadow home 删除路径必须落在 `homes/` 前缀内 |
 
 ## 6. 已知限制

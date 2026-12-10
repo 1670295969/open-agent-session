@@ -41,7 +41,8 @@
 - [19. 增强面板：待办 / 用量 / Worktree / Provider](#19-增强面板待办--用量--worktree--provider)
 - [20. 线程管理与全局视野（置顶 / 归档 / 看板 / 未关闭）](#20-线程管理与全局视野置顶--归档--看板--未关闭)
 - [21. 移交、分身与接管](#21-移交分身与接管)
-- [22. 常见问题](#22-常见问题)
+- [22. 想给它加测试 / 自己改代码](#22-想给它加测试--自己改代码)
+- [23. 常见问题](#23-常见问题)
 - [附录：名称沿革与命令对照](#附录名称沿革与命令对照)
 
 ---
@@ -743,6 +744,7 @@ chmod 600 authorized_keys
 | `OPENSESSION_HOME` | 安装时记录 | 项目目录。移动过项目目录、或想用多份副本时设它 |
 | `OPENSESSION_NODE` | 自动探测 | 指定 node 可执行文件 |
 | `OPENSESSION_MAC_TRASH` | — | macOS 设 `finder` 可改用 Finder 删除（换取「放回原处」，需要 Automation 权限） |
+| `OPENSESSION_CONFIG_DIR` | `~/.config/opensession` | **只给测试用**：把配置/凭据目录重定向到别处，避免跑测试时写坏真实数据。日常使用不要设 |
 
 > **移动了项目目录怎么办**：`~/.local/bin` 下的 `opensession-open` / `opensession-service` 靠
 > `~/.config/opensession/appdir` 里记录的项目路径回找。换了位置就在新目录里重跑一次
@@ -1231,7 +1233,45 @@ Pi 的清单是网关注入的 —— 同一个模型名并非处处可用。共
 
 ---
 
-## 22. 常见问题
+## 22. 想给它加测试 / 自己改代码
+
+### 跑测试
+
+```bash
+cd /path/to/opensession
+npm test
+```
+
+零依赖（Node 自带 `node:test`），40 条断言，不到 1 秒。当前覆盖的正是**出错不会报错**的那类问题：
+CSRF 拦截、shell 注入、SSRF、异常被吞。改完安全相关代码请务必跑一遍。
+
+### 测试为什么不会写坏你的真实配置
+
+`test/` 里的测试会在 `require` 业务模块**之前**设置 `OPENSESSION_CONFIG_DIR` 到临时目录，
+所有配置读写都被重定向到那里。这是 `lib/config.js` 支持这个变量的唯一目的。
+
+如果你自己加测试，**也要在文件最顶部、任何 require 之前**设置它。放在后面无效——
+Node 在首次 `require` 时就已经把路径算成模块常量了。
+
+### 手工用 curl 调接口时注意
+
+写接口（非 GET）现在要求 `Content-Type: application/json`，否则返回 415：
+
+```bash
+# 正确
+curl -X POST http://127.0.0.1:8347/api/threads/pin \
+  -H 'Content-Type: application/json' -d '{"file":"...","on":true}'
+
+# 会 415
+curl -X POST http://127.0.0.1:8347/api/threads/pin -d '{"file":"..."}'
+```
+
+原因是浏览器对「跨站 + text/plain」的 POST 不预检，这个口子曾被用来从任意网页驱动本机执行命令。
+详见 `DESIGN.md` §3.5.1 与 README「踩坑备忘」第一条。
+
+---
+
+## 23. 常见问题
 
 **Q：页面打开是空白，左侧一个会话都没有？**
 先看五个工具目录存不存在（`~/.codex/sessions`、`~/.claude/projects`、`~/.pi/agent/sessions`、`~/.dsh/sessions`、`~/.hermes`）。
